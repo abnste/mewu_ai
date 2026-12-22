@@ -66,6 +66,9 @@ function managedEntrypoint(){
   import(pathToFileURL(value.cli).href).catch(()=>process.exit(1));
  }});
 }
+// Only the transient local service we start receives this secret. Never read
+// user login tokens, put it on a command line, or disable server authentication.
+const gatewayPassword=crypto.randomBytes(32).toString('hex');
 const calls=new Set();
 const desktopCall=(method,params={})=>new Promise((resolve,reject)=>{
  const socket=net.connect(control);let buffer='',settled=false;
@@ -105,12 +108,20 @@ async function startManagedDesktop(){
 const output=value=>{if(!stopped)process.stdout.write(JSON.stringify(value)+'\n');};
 const request=(method,path,body,onData)=>new Promise((resolve,reject)=>{
  const bytes=body===undefined?undefined:Buffer.from(JSON.stringify(body));
- const call=http.request({host:'127.0.0.1',port,path,method,agent:false,headers:{'x-codebuddy-request':'1',...(connection?{'acp-connection-id':connection}:{}),...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),accept:'application/json, text/event-stream'}},response=>{
+ const call=http.request({host:'127.0.0.1',port,path,method,agent:false,headers:{'x-codebuddy-request':'1',...(!managed?{authorization:'Bearer '+gatewayPassword}:{}),...(connection?{'acp-connection-id':connection}:{}),...(bytes?{'content-type':'application/json','content-length':bytes.length}:{}),accept:'application/json, text/event-stream'}},response=>{
   const abort=message=>{reject(Error(message));response.destroy();call.destroy();};
   if(response.statusCode<200||response.statusCode>=300){response.resume();reject(Error('WorkBuddy HTTP '+response.statusCode));return;}
   // Newer desktop versions return unary JSON for some ACP methods. Only
   // event-stream responses should go through the SSE parser.
-  if(onData&&!/^application\/json\b/i.test(response.headers['content-type']??'')){let buffer='',total=0;response.setEncoding('utf8');response.on('data',chunk=>{total+=Buffer.byteLength(chunk);buffer+=chunk;if(total>33554432||buffer.length>2097152){abort('WorkBuddy response limit');return;}let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).trimEnd();buffer=buffer.slice(at+1);if(line.startsWith('data:')){try{onData(JSON.parse(line.slice(5).trim()));}catch{abort('Invalid WorkBuddy event');return;}}}});response.on('end',()=>{if(buffer.startsWith('data:')){try{onData(JSON.parse(buffer.slice(5).trim()));}catch{reject(Error('Invalid WorkBuddy event'));return;}}resolve();});}
+  if(onData&&!/^application\/json\b/i.test(response.headers['content-type']??'')){let buffer='',total=0;let data=[],size=0;
+   const flush=()=>{const value=data.join('\n').trim();data=[];size=0;if(value&&value!=='[DONE]')onData(JSON.parse(value));};
+   const consume=line=>{if(!line)return flush();if(!line.startsWith('data:'))return;
+    size+=line.length;if(size>2097152||data.length>=8192)throw Error('WorkBuddy response limit');data.push(line.slice(5).trimStart());};
+   response.setEncoding('utf8');response.on('data',chunk=>{total+=Buffer.byteLength(chunk);buffer+=chunk;
+    if(total>33554432||buffer.length>2097152){abort('WorkBuddy response limit');return;}
+    try{let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).replace(/\r$/,'');buffer=buffer.slice(at+1);consume(line);}}
+    catch{abort('Invalid WorkBuddy event');}});
+   response.on('end',()=>{try{consume(buffer.trimEnd());flush();resolve();}catch{reject(Error('Invalid WorkBuddy event'));}});}
   else{let result='',total=0;response.setEncoding('utf8');response.on('data',chunk=>{total+=Buffer.byteLength(chunk);if(total>1048576){abort('WorkBuddy response limit');return;}result+=chunk;});response.on('end',()=>{try{const value=result?JSON.parse(result):null;if(onData&&value!==null)onData(value);resolve(value);}catch{reject(Error('Invalid WorkBuddy response'));}});}
   response.on('error',reject);response.on('aborted',()=>reject(Error('WorkBuddy stream closed')));
  });
@@ -124,7 +135,9 @@ const ready=(async()=>{
  }
  if(stopped)return;
  const listener=net.createServer();await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(0,'127.0.0.1',resolve);});port=listener.address().port;await new Promise(resolve=>listener.close(resolve));
- child=spawn(process.execPath,[config.cli,...config.args.filter(arg=>arg!=='--acp'),'--serve','--host','127.0.0.1','--port',String(port)],{cwd:process.cwd(),env:process.env,stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const root=path.resolve(process.env.WORKBUDDY_CONFIG_DIR?.trim()||process.env.CODEBUDDY_CONFIG_DIR?.trim()||path.join(os.homedir(),'.workbuddy'));
+ const product=desktopProductEnvironment({fs,path,root,cli:config.cli,env:process.env,isAlive:pid=>{try{process.kill(pid,0);return true;}catch{return false;}}});
+ child=spawn(process.execPath,[config.cli,...config.args.filter(arg=>arg!=='--acp'),'--serve','--host','127.0.0.1','--port',String(port)],{cwd:process.cwd(),env:{...process.env,...product,CODEBUDDY_CONFIG_DIR:root,CODEBUDDY_GATEWAY_AUTH:'password',CODEBUDDY_GATEWAY_PASSWORD:gatewayPassword},stdio:['pipe','pipe','pipe'],windowsHide:true});
  child.stdout.resume();child.stderr.resume();let exited=false;child.once('exit',()=>{exited=true;});child.once('error',()=>{exited=true;});
  const until=Date.now()+24000;while(Date.now()<until&&!exited&&!stopped){try{const value=await request('POST','/api/v1/acp/connect');if(typeof value?.connectionId==='string'&&value.connectionId){connection=value.connectionId;return;}}catch{}await new Promise(resolve=>setTimeout(resolve,150));}
  throw Error('WorkBuddy desktop connection failed');

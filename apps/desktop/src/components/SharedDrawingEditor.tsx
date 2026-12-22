@@ -575,7 +575,10 @@ export default function SharedDrawingEditor(props: Props) {
       if(!save||!valid||mode==='extract'&&(points.length!==2||Math.abs(points[1].x-start.x)<2||Math.abs(points[1].y-start.y)<2))return;
       setPending(true);const token=++serial, identityAtStart=identity();
       const request=raster.apply(mode,points.map(p=>({...p})),brush).then(value=>{
-        if(!disposed&&token===serial&&identityAtStart===identity()&&props.port.raster===raster){if(value.selectedId){setSelected(value.selectedId);setTool('select');}return true;}return false;
+        if(disposed||token!==serial||identityAtStart!==identity()||props.port.raster!==raster)return false;
+        // Extract is repeatable. The image's drag handle remains independently usable.
+        if(mode!=='extract'&&value.selectedId){setSelected(value.selectedId);setTool('select');}
+        return true;
       }).catch(error=>{if(!disposed&&identityAtStart===identity())report(error);return false;}).finally(()=>{if(flight===request)flight=undefined;if(!disposed&&token===serial)setPending(false);});
       flight=request;
     };

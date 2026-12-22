@@ -1216,6 +1216,9 @@ export default function App(props: { initialSnapshot?: Snapshot } = {}) {
         const target = { sceneId: saved.id, backgroundId: saved.background.id, regionId, drawingRevision: region.drawingRevision ?? 0, x: region.x, y: region.y, width: region.width, height: region.height };
         return { requestId: request.requestId, pluginId, revision, contributionId, target, translationId: region.translation?.overlay.id ?? null };
       }, run: pinBridge.runPin });
+      // The native window can be behind the active space. Reconcile even if
+      // its ready event arrived during a scene change or before subscription.
+      if (created && !request.canceled && !disposed) void pinObjectsSubscription?.refresh();
       return created && !request.canceled && !disposed;
     } catch (error) { if (!request.canceled && !disposed) { if (exitPreparing()) exitFailure ??= error; throw error; } return false; }
     finally { if (pendingPin === request) pendingPin = undefined; if (!disposed) setBusy(false); finishOperation(); }

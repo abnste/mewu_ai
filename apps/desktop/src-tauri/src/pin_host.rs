@@ -233,6 +233,11 @@ impl RegistryState {
         }
         Ok(())
     }
+    fn settled_labels(&self) -> Vec<String> {
+        self.entries.iter().filter(|(_, entry)| entry.live && entry.built)
+            .map(|(label, _)| label).chain(self.closing.keys()).cloned().collect()
+    }
+
     fn finish(&mut self, id: &str) -> Vec<String> {
         let live = self.entries.values().any(|e| e.request_id == id && e.live);
         if let Some(r) = self.requests.remove(id) {
@@ -297,6 +302,20 @@ impl Default for PinRegistry {
     }
 }
 impl PinRegistry {
+    fn reserve_window(&self, app: &AppHandle) -> Result<Arc<OwnedSemaphorePermit>, String> {
+        // A lost destruction notification must not consume a slot until exit.
+        // Snapshot before calling the window manager. Builders are excluded
+        // and labels are UUIDs, so a concurrent creation cannot be reaped.
+        let candidates = self.state.lock().map_err(|_| "贴图状态不可用")?.settled_labels();
+        for label in candidates {
+            if app.get_webview_window(&label).is_none() {
+                destroyed(app, &label);
+            }
+        }
+        self.windows.clone().try_acquire_owned().map(Arc::new)
+            .map_err(|_| "最多同时打开 8 张贴图，请先关闭一些贴图".into())
+    }
+
     pub(crate) fn hidden_image_assets(&self, scene: &mewu_core::Scene) -> Result<HashSet<String>, String> {
         Ok(self.state.lock().map_err(|_| "贴图状态不可用")?.hidden_image_assets(scene))
     }
@@ -835,13 +854,7 @@ pub(crate) async fn run_extension_pin(
     gate(&app)?;
     let space_handle = space_handle(&app)?;
     let registry = app.state::<PinRegistry>();
-    let window_slot = Arc::new(
-        registry
-            .windows
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| "最多同时打开 8 张贴图，请先关闭一些贴图")?,
-    );
+    let window_slot = registry.reserve_window(&app)?;
     let (origin, cancel, root, assets_root, pixel_slot) = {
         let host = app.state::<Host>();
         let plugins = host.plugins.lock().map_err(|_| "插件存储不可用")?;
@@ -970,13 +983,7 @@ pub(crate) async fn pin_imported_image(
     gate(&app)?;
     let space_handle = space_handle(&app)?;
     let registry = app.state::<PinRegistry>();
-    let window_slot = Arc::new(
-        registry
-            .windows
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| "最多同时打开 8 张贴图，请先关闭一些贴图")?,
-    );
+    let window_slot = registry.reserve_window(&app)?;
     let request_id = uuid::Uuid::new_v4().to_string();
     let origin = Origin {
         owner: "space".into(),
@@ -2254,6 +2261,10 @@ mod tests {
                 _window_slot: Arc::new(registry.windows.clone().try_acquire_owned().unwrap()),
             },
         );
+        assert_eq!(s.settled_labels(), [label.clone()]);
+        s.entries.get_mut(&label).unwrap().built = false;
+        assert!(s.settled_labels().is_empty());
+        s.entries.get_mut(&label).unwrap().built = true;
         assert!(s.cancel_where(|_| true).is_empty());
         assert!(token.check().is_ok());
         assert!(s.finish(&id).is_empty());
@@ -2287,14 +2298,15 @@ mod tests {
         drop(windows);
         let permit = Arc::new(r.windows.clone().try_acquire_owned().unwrap());
         let constructing = permit.clone();
-        let mut closing = HashMap::new();
-        closing.insert("window".to_string(), permit);
+        let mut state = RegistryState::default();
+        state.closing.insert("window".to_string(), permit);
+        assert_eq!(state.settled_labels(), ["window"]);
         assert_eq!(r.windows.available_permits(), 7);
         // Cancellation removes the registered entry, but the builder and then
         // Destroyed each retain the same one permit, never double-reserving it.
         drop(constructing);
         assert_eq!(r.windows.available_permits(), 7);
-        closing.remove("window");
+        state.closing.remove("window");
         assert_eq!(r.windows.available_permits(), 8);
         let pixels = r.pixels.clone().try_acquire_many_owned(MAX_PIXELS).unwrap();
         assert!(r.pixels.clone().try_acquire_owned().is_err());

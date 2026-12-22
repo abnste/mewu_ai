@@ -40,3 +40,15 @@ test('capture pins send zoom and negative positions only to the registered objec
  const value=await load();await value.api.controlPinObject(object.id,{type:'zoom',direction:1});await value.api.controlPinObject(object.id,{type:'move',x:-.1,y:-.2});
  assert.deepEqual(JSON.parse(JSON.stringify(value.calls)),[{name:'control_pin_object',args:{id:object.id,action:{type:'zoom',direction:1}}},{name:'control_pin_object',args:{id:object.id,action:{type:'move',x:-.1,y:-.2}}}]);
 });
+
+test('a zero-size or untrusted sibling cannot hide later pins, and restored windows reappear',async()=>{
+ const value=await load(),seen=[];
+ const subscription=value.api.subscribePinObjects(items=>seen.push(items.map(item=>item.id)),assert.fail);
+ await new Promise(setImmediate);
+ const restored={...object,id:'aaaaaaaa-1234-4234-9234-123456789abc'};
+ value.queries[0].resolve([{...restored,displayWidth:0},null,{...object,imageUrl:'file:///secret'},object]);
+ const handle=await subscription;
+ assert.deepEqual(seen,[[object.id]]);
+ const refresh=handle.refresh();value.queries[1].resolve([restored,object]);await refresh;
+ assert.deepEqual(seen[1],[restored.id,object.id]);handle.stop();
+});

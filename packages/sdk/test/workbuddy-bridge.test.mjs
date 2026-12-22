@@ -19,12 +19,12 @@ const args=process.argv.slice(2),port=Number(args[args.indexOf('--port')+1]);
 if(args[args.indexOf('--host')+1]!=='127.0.0.1')process.exit(2);
 let waiting;
 http.createServer(async(req,res)=>{
- if(req.headers['x-codebuddy-request']!=='1'){res.writeHead(403);res.end();return;}
+ if(!/^[0-9a-f]{64}$/.test(process.env.CODEBUDDY_GATEWAY_PASSWORD)||req.headers.authorization!=='Bearer '+process.env.CODEBUDDY_GATEWAY_PASSWORD||req.headers['x-codebuddy-request']!=='1'){res.writeHead(403);res.end();return;}
  if(req.url==='/api/v1/acp/connect'){res.setHeader('content-type','application/json');res.end(JSON.stringify({connectionId:'test-only'}));return;}
  if(req.url!=='/api/v1/acp'||req.headers['acp-connection-id']!=='test-only'){res.writeHead(404);res.end();return;}
  let body='';for await(const part of req)body+=part;const value=JSON.parse(body);
  res.setHeader('content-type','text/event-stream');
- const event=message=>res.write('data: '+JSON.stringify({jsonrpc:'2.0',...message})+'\n\n');
+ const event=message=>res.write('data: '+JSON.stringify({jsonrpc:'2.0',...message}).replace('{','{\r\ndata: ')+'\r\n\r\n');
  if(value.method==='initialize'){event({id:value.id,result:{protocolVersion:1}});res.end();}
  else if(value.method==='prompt'){
   event({method:'session/update',params:{sessionId:'one',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'中文✓'}}}});
@@ -51,7 +51,8 @@ http.createServer(async(req,res)=>{
     assert.equal((await peer.request('prompt',{})).stopReason,'end_turn');
     assert.equal(events[0].params.update.content.text,'中文✓');
     await assert.rejects(peer.request('malformed',{}),error=>{
-      assert.match(error.publicMessage,/模型的权限及官方客户端的服务状态/);
+      assert.equal(error.providerCode,'CONNECTION_FAILED');
+      assert.match(error.publicMessage,/无法连接桌面 Agent/);
       assert.doesNotMatch(error.message,/登录|WorkBuddy desktop request failed/);
       return true;
     });

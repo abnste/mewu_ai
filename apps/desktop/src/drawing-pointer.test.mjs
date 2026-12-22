@@ -21,7 +21,7 @@ const declaration = name => { const node = body.find(value => value.type === 'Fu
 const queueSourceEffect=body.find(node=>node.type==='ExpressionStatement'&&node.expression.type==='CallExpression'&&node.expression.callee.name==='createEffect'&&node.expression.arguments[0]?.type==='CallExpression'&&node.expression.arguments[0].arguments[0]?.name==='queueSource').expression.arguments[0].arguments[1];
 const gestureSourceEffect=body.find(node=>node.type==='ExpressionStatement'&&node.expression.type==='CallExpression'&&node.expression.callee.name==='createEffect'&&node.expression.arguments[0]?.type==='CallExpression'&&node.expression.arguments[0].arguments[0]?.name==='gestureSource');
 assert.ok(gestureSourceEffect,'actual production gestureSource effect');
-const actual = ['drawingInput', 'pointerBegin', 'mouseBegin', 'diagnoseInput', 'cacheKey', 'strokeSource', 'continuousStrokes', 'gestureIdentity', 'point', 'target', 'editableIds', 'cachedStrokes', 'restoreStrokeDraft', 'newStrokeQueue', 'strokeCacheKey', 'releaseFailedStrokes', 'storeEdit', 'cancelEdit', 'commit', 'saveText', 'loadLatest', 'confirmText', 'begin', 'beginStored', 'selectionGesture', 'beginMarquee', 'beginGroup', 'beginDuplicate', 'readHistory', 'historyAcknowledged', 'createHistoryLane', 'drainHistory', 'history', 'historyAvailable', 'choose', 'closeEditor', 'removeAction', 'remove', 'keyboard', 'blur', 'resize'].map(declaration).join('\n');
+const actual = ['drawingInput', 'pointerBegin', 'mouseBegin', 'diagnoseInput', 'cacheKey', 'strokeSource', 'continuousStrokes', 'gestureIdentity', 'point', 'target', 'editableIds', 'cachedStrokes', 'restoreStrokeDraft', 'newStrokeQueue', 'strokeCacheKey', 'releaseFailedStrokes', 'storeEdit', 'cancelEdit', 'commit', 'saveText', 'loadLatest', 'confirmText', 'begin', 'beginRaster', 'beginStored', 'selectionGesture', 'beginMarquee', 'beginGroup', 'beginDuplicate', 'readHistory', 'historyAcknowledged', 'createHistoryLane', 'drainHistory', 'history', 'historyAvailable', 'choose', 'closeEditor', 'removeAction', 'remove', 'keyboard', 'blur', 'resize'].map(declaration).join('\n');
 const module = new SourceTextModule(transform(`
 import { DrawingMouseInput,recordDrawingInput,DrawingInputPhase,untrack,DrawingHistoryLane,projectDrawingHistory,DrawingAddQueue,drawingFrame,drawingPointerSamples,settleDrawingEdit,drawingMoveDelta,drawingBounds,constrainedEnd,validNextNumber,t,blackboardImage,propertyDraft,drawingDrafts,strokeKinds,selectionBox,marqueeDrawings,movedDrawings,selectionRemovals,batch,createSignal,createMemo,createEffect,on,nativeSelectOwnsEscape } from 'deps';
 export class Element { closest() { return {getAttribute:()=>this.id}; } }
@@ -30,6 +30,7 @@ export function fixture(props,svg,window) {
  let historyLane,historyPreparation,historyIntents=[],preparingHistory,historyView,historyBusy=false;const historyPreview=()=>historyView,setHistoryPreview=value=>{historyView=value;props.onHistoryPreview?.(value);},historyPending=()=>historyBusy,setHistoryPending=value=>historyBusy=value;
  let queued=[],recovered=[];const queuedDrawings=()=>queued,setQueuedDrawings=value=>queued=value,setRecoveredDrawings=value=>recovered=value,[strokeVersion,setStrokeVersion]=props.reactive?createSignal(0):[()=>0,()=>{}]; let eraseSource;
  const propertyMenu=()=>Boolean(props.propertyMenu),setPropertyMenu=value=>props.propertyMenu=value,setCopyModifier=()=>{}; let marqueeValue,groupDraftValue;const setMarquee=value=>marqueeValue=value,setGroupDraft=value=>groupDraftValue=value;let selectedMany=[];const selectedIds=()=>selectedMany,setSelectedIds=value=>selectedMany=value;
+ const healWidth=()=>12,setRasterPreview=()=>{};
  const publications=[],tool=()=>toolValue,setTool=value=>toolValue=value,selected=()=>selectedId,setSelected=value=>selectedId=value;
  const draft=()=>draftValue,setDraft=value=>{draftValue=value;if(value)publications.push(JSON.parse(JSON.stringify(value)));},pending=()=>pendingValue,setPending=value=>pendingValue=value;
  const edit=()=>editValue,setEdit=value=>editValue=value,textEditor=()=>undefined,finishing=()=>finishingValue,setFinishing=value=>finishingValue=value,historyDisabled=()=>pending()||finishing()||props.busy||props.inputLocked,disabled=()=>historyDisabled()||historyPending();
@@ -82,6 +83,26 @@ function setup(values = [], history, reactive = false, draftIdentity) {
   if(!reactive) return { ...module.namespace.fixture(props,svg,window), props, svg, window, commands, errors, reads:()=>layoutReads };
   let result;solid.createRoot(dispose=>{const [revision,setRevision]=solid.createSignal(props.revision);Object.defineProperty(props,'revision',{get:revision,set:setRevision});result={...module.namespace.fixture(props,svg,window),disposeReactive:dispose,props,svg,window,commands,errors,reads:()=>layoutReads};});return result;
 }
+
+test('consecutive extractions use one tool choice and a canceled drag never submits', async () => {
+  const clock = frames(), f = setup(), calls = [];
+  f.props.port.raster = {apply:async(mode,points)=>{
+    calls.push({mode,points});
+    return {selectedId:'extracted-'+calls.length};
+  }};
+  try {
+    f.tool('extract');
+    for (const x of [10, 110, 210]) {
+      f.begin(event('pointerdown',x,20));
+      f.window.emit(event('pointermove',x+30,65));
+      f.window.emit(event(x===110?'pointercancel':'pointerup',x+30,65));
+      await tick();
+      assert.equal(f.hasGesture(),false);
+    }
+    assert.deepEqual(calls.map(c=>[c.mode,c.points[0].x]),[['extract',10],['extract',210]]);
+    assert.deepEqual(f.errors,[]);
+  } finally { f.dispose();clock.restore(); }
+});
 
 // Capture-phase document observation and surface handlers follow the real DOM order.
 function mouseSurface(f) {

@@ -1362,6 +1362,12 @@ mod tests {
         let value = window_rect(window.0).unwrap();
         Rect { left: value.left, top: value.top, right: value.right, bottom: value.bottom }
     }
+    // The test runner may be DPI virtualized. All lease inputs are in physical
+    // pixels, including the strip beside the scroll capture area.
+    fn scroll_test_shape(bounds: Rect) -> Rect {
+        let selected = middle_roi(bounds);
+        Rect::new(selected.right + 2, selected.top, 48, 48).unwrap()
+    }
     fn middle_roi(bounds: Rect) -> Rect {
         let width = u32::try_from(i64::from(bounds.right) - i64::from(bounds.left)).unwrap();
         let height = u32::try_from(i64::from(bounds.bottom) - i64::from(bounds.top)).unwrap();
@@ -2131,15 +2137,15 @@ mod tests {
     fn scroll_native_hud_rejects_foreign_region_or_identity_without_overwriting_it() {
         let hud = Window::new();
         let mut lease = Lease::capture(hud.0 as usize,true).unwrap();
-        let shape = Rect::new(-1550,0,150,100).unwrap();
-        lease.set_scroll_clip(roi(),&[shape]).unwrap();
+        let shape = scroll_test_shape(lease.before_bounds);
+        lease.set_scroll_clip(middle_roi(lease.before_bounds),&[shape]).unwrap();
         let empty = Region::empty().unwrap();
         empty.copy().unwrap().assign(hud.0).unwrap();
-        assert!(lease.verify_scroll_clip(roi()).is_err());
-        assert!(lease.set_scroll_clip(roi(),&[shape]).is_err());
+        assert!(lease.verify_scroll_clip(middle_roi(lease.before_bounds)).is_err());
+        assert!(lease.set_scroll_clip(middle_roi(lease.before_bounds),&[shape]).is_err());
         assert_ne!(unsafe { EqualRgn(region(hud.0).unwrap().unwrap().raw(),empty.raw()) },0);
         unsafe { RemovePropW(hud.0,lease.cookie.as_ptr()); }
-        assert!(lease.set_scroll_clip(roi(),&[shape]).is_err());
+        assert!(lease.set_scroll_clip(middle_roi(lease.before_bounds),&[shape]).is_err());
         assert_ne!(unsafe { EqualRgn(region(hud.0).unwrap().unwrap().raw(),empty.raw()) },0);
         drop(hud);
         lease.restore().unwrap();
@@ -2149,8 +2155,8 @@ mod tests {
         let hud = Window::new();
         let mut lease = Lease::capture(hud.0 as usize,false).unwrap();
         assert_ne!(unsafe { SetWindowDisplayAffinity(hud.0,0x11) },0);
-        lease.set_scroll_clip(roi(),&[Rect::new(-1550,0,150,100).unwrap()]).unwrap();
-        lease.verify_scroll_clip(roi()).unwrap();
+        lease.set_scroll_clip(middle_roi(lease.before_bounds),&[scroll_test_shape(lease.before_bounds)]).unwrap();
+        lease.verify_scroll_clip(middle_roi(lease.before_bounds)).unwrap();
         assert_eq!(affinity(hud.0).unwrap(),0x11);
         assert_eq!(cloak(hud.0).unwrap(),0);
         drop(hud);
@@ -2163,7 +2169,7 @@ mod tests {
         let before = input_style(window.0).unwrap();
         let old_cloak = cloak(window.0).unwrap();
         let mut lease = Lease::capture(window.0 as usize, true).unwrap();
-        lease.prepare(roi(), false).unwrap();
+        lease.prepare(middle_roi(lease.before_bounds), false).unwrap();
         assert!(region(window.0).unwrap().is_none());
         assert_eq!(affinity(window.0).unwrap(), 0);
         lease.restore().unwrap();
@@ -2215,9 +2221,9 @@ mod tests {
             }
             original.copy().unwrap().assign(window.0).unwrap();
             let mut lease = Lease::capture(window.0 as usize, true).unwrap();
-            lease.prepare(roi(), false).unwrap();
+            lease.prepare(middle_roi(lease.before_bounds), false).unwrap();
             // This is the capture callback admission: native clear proof first.
-            lease.verify(roi()).unwrap();
+            lease.verify(middle_roi(lease.before_bounds)).unwrap();
             assert_eq!(affinity(window.0).unwrap(), 0);
             lease.restore().unwrap();
             let restored = region(window.0).unwrap().unwrap();
@@ -2232,7 +2238,7 @@ mod tests {
         unsafe {
             RemovePropW(window.0, lease.cookie.as_ptr());
         }
-        assert!(lease.prepare(roi(), false).is_err());
+        assert!(lease.prepare(middle_roi(lease.before_bounds), false).is_err());
         let before = input_style(window.0).unwrap();
         assert!(lease.restore().is_err());
         assert_eq!(input_style(window.0).unwrap(), before);
@@ -2242,12 +2248,12 @@ mod tests {
     fn shared_native_capture_callback_requires_preparation_and_stops_after_restore() {
         let window = Window::new();
         let mut lease = Lease::capture(window.0 as usize, true).unwrap();
-        assert!(lease.verify(roi()).is_err());
-        lease.prepare(roi(), false).unwrap();
-        lease.verify(roi()).unwrap();
-        assert!(lease.prepare(roi(), false).is_err());
+        assert!(lease.verify(middle_roi(lease.before_bounds)).is_err());
+        lease.prepare(middle_roi(lease.before_bounds), false).unwrap();
+        lease.verify(middle_roi(lease.before_bounds)).unwrap();
+        assert!(lease.prepare(middle_roi(lease.before_bounds), false).is_err());
         lease.restore().unwrap();
-        assert!(lease.verify(roi()).is_err());
+        assert!(lease.verify(middle_roi(lease.before_bounds)).is_err());
     }
     #[test]
     fn shared_native_foreign_region_change_is_rejected_without_overwriting_it() {
@@ -2256,9 +2262,9 @@ mod tests {
             .assign(window.0)
             .unwrap();
         let mut lease = Lease::capture(window.0 as usize, true).unwrap();
-        lease.prepare(roi(), false).unwrap();
+        lease.prepare(middle_roi(lease.before_bounds), false).unwrap();
         Region::empty().unwrap().assign(window.0).unwrap();
-        assert!(lease.verify(roi()).is_err());
+        assert!(lease.verify(middle_roi(lease.before_bounds)).is_err());
         assert!(lease.restore().is_err());
         let actual = region(window.0).unwrap().unwrap();
         let empty = Region::empty().unwrap();
@@ -2275,7 +2281,7 @@ mod tests {
         failed.restore().unwrap();
         assert_eq!(input_style(window.0).unwrap(), original_style);
         let mut protected = Lease::capture(window.0 as usize, false).unwrap();
-        protected.prepare(roi(), false).unwrap();
+        protected.prepare(middle_roi(protected.before_bounds), false).unwrap();
         assert_eq!(affinity(window.0).unwrap(), 0x11);
         protected.restore().unwrap();
         assert_eq!(affinity(window.0).unwrap(), 0);
@@ -2291,7 +2297,7 @@ mod tests {
             main: Lease::capture(window.0 as usize, true).unwrap(),
             hud: None,
         };
-        session.main.prepare(roi(), false).unwrap();
+        session.main.prepare(middle_roi(session.main.before_bounds), false).unwrap();
         // Model the exact residual transfer after a rejected/discarded UI
         // dispatch. The async worker can enqueue, but cannot restore this HWND.
         std::thread::spawn(move || defer(session))
@@ -2320,7 +2326,7 @@ mod tests {
         let original = Region(unsafe { CreateRectRgn(0, 0, 800, 600) } as usize);
         original.copy().unwrap().assign(window.0).unwrap();
         let mut lease = Lease::capture(window.0 as usize, true).unwrap();
-        lease.prepare(roi(), false).unwrap();
+        lease.prepare(middle_roi(lease.before_bounds), false).unwrap();
         assert!(lease
             .restore_region(|_| Err("synthetic readback failure".into()))
             .is_err());
@@ -2357,7 +2363,7 @@ mod tests {
             main: Lease::capture(window.0 as usize, true).unwrap(),
             hud: None,
         };
-        session.main.prepare(roi(), false).unwrap();
+        session.main.prepare(middle_roi(session.main.before_bounds), false).unwrap();
         defer(session).unwrap();
         let exit = crate::lifecycle::ExitState::default();
         assert!(abandon_for_process_exit(&exit).is_err());

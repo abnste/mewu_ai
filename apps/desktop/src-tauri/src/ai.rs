@@ -1082,12 +1082,7 @@ async fn request_stream_inner_before_send<F>(
 where
     F: FnOnce() -> Result<(), String> + Send,
 {
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(600))
-        .redirect(reqwest::redirect::Policy::none());
-    builder = crate::network_policy::apply(builder, Some(&url))?;
-    let client = builder.build().map_err(|_| "无法创建连接")?;
+    let client = crate::network_policy::model_client(&url)?;
     let mut request = client.post(url).json(&body);
     if let Some(transport) = transport {
         request = crate::provider_transport::authenticate(request, transport, key);
@@ -1096,20 +1091,42 @@ where
     }
     let request = request.build().map_err(|_| "无法创建模型请求")?;
     before_send()?;
-    let response = client
-        .execute(request)
-        .await
-        .map_err(|_| "连接失败，请检查地址与网络")?;
-    if !response.status().is_success() {
-        if has_tools {
-            return Err(format!(
-                "工具请求失败（HTTP {}），请检查连接与模型的工具调用支持",
-                response.status().as_u16()
-            ));
+    // Retry only a fast connection-establishment failure. Never replay a
+    // rejected request, a read timeout, a partial stream or any tool action.
+    let start = std::time::Instant::now();
+    let first = request.try_clone().ok_or("无法准备模型请求")?;
+    let response = match client.execute(first).await {
+        Err(error) if error.is_connect() && !error.is_timeout()
+            && start.elapsed() < Duration::from_secs(3) => {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            client.execute(request).await
         }
-        return Err(format!("请求失败（HTTP {}）", response.status().as_u16()));
+        result => result,
+    }.map_err(|error| if error.is_timeout() {
+        "连接模型服务超时，请检查网络或稍后重试"
+    } else if error.is_connect() {
+        "连接失败，请检查地址、代理与网络"
+    } else {
+        "模型连接中断，请检查本轮结果后再重试"
+    })?;
+    if !response.status().is_success() {
+        return Err(provider_status_error(response.status().as_u16(), has_tools));
     }
     Ok(response)
+}
+
+fn provider_status_error(status: u16, has_tools: bool) -> String {
+    let detail = match status {
+        401 | 403 => "请检查 API 密钥和模型访问权限",
+        404 => "请检查接口地址及模型名称",
+        408 | 504 => "模型服务超时，请稍后重试",
+        413 => "请求过大，请减少附件或缩短上下文",
+        429 => "请求已限流或额度不足，请检查账户或稍后重试",
+        500..=599 => "模型服务暂时不可用，请稍后重试",
+        400 | 422 if has_tools => "请检查模型参数和工具调用支持",
+        _ => "请检查连接设置",
+    };
+    format!("请求失败（HTTP {status}），{detail}")
 }
 
 pub(crate) const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
@@ -1782,6 +1799,16 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn provider_errors_separate_rate_limits_and_network_from_unsupported_tools() {
+        for (status, hint) in [(401, "密钥"), (413, "附件"), (429, "限流"), (503, "暂时不可用")] {
+            let message = provider_status_error(status, true);
+            assert!(message.contains(hint) && !message.contains("工具"));
+        }
+        assert!(provider_status_error(422, true).contains("工具"));
+        assert!(!provider_status_error(422, false).contains("工具"));
+    }
+
+    #[tokio::test]
     async fn accepted_dispatch_observer_precedes_one_real_local_request() {
         let fixture = HttpFixture::text("data: [DONE]\n\n".into());
         let transport = crate::provider_transport::Transport::chat(fixture.url.clone());

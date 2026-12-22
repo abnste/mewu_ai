@@ -397,14 +397,14 @@ pub async fn run_plugin_translation(
     });
     let work = async {
         let credential_root = app.state::<Host>().root.clone();
-        let preflight = crate::resolve_run_credentials(credential_root, preflight).await?;
+        let credentials = crate::resolve_run_credentials(credential_root, preflight);
         fence(&app, &origin, &request_id, &cancel)?;
         progress(&app, &request_id, &origin, "recognizing", 0, 0);
         let source = origin.source.clone();
         let source_root = root.clone();
         let worker_cancel = cancel.clone();
         let worker_lease = lease.clone();
-        let (clean, ocr) = tauri::async_runtime::spawn_blocking(move || {
+        let recognition = tauri::async_runtime::spawn_blocking(move || {
             let _lease = worker_lease;
             worker_cancel.check()?;
             // This clean path retains mosaic privacy masks, but excludes text,
@@ -414,9 +414,12 @@ pub async fn run_plugin_translation(
             let ocr = crate::ocr::recognize(clean.to_rgba8(), worker_cancel.flag.clone())?;
             worker_cancel.check()?;
             Ok::<_, String>((clean, ocr))
-        })
-        .await
-        .map_err(|_| "翻译文字识别中断")??;
+        });
+        // Both jobs are local. No text leaves the device until the source and
+        // credentials have been revalidated after recognition.
+        let (preflight, recognition) = tokio::join!(credentials, recognition);
+        let preflight = preflight?;
+        let (clean, ocr) = recognition.map_err(|_| "翻译文字识别中断")??;
         fence(&app, &origin, &request_id, &cancel)?;
         let plan = Plan::new(&ocr, &language)?;
         let total = plan.line_count();
@@ -561,7 +564,7 @@ async fn translate_plan(
         if let Ok(mut state) = progress.lock() {
             if rows > state.0[index] {
                 state.0[index] = rows;
-                let total = state.0.iter().sum(); (state.1)(total);
+                let total = plan.completed_rows(&state.0); (state.1)(total);
             }
         }
     };
@@ -632,7 +635,7 @@ async fn request_text_progress(
             limit.notify_one();
         } else {
             prefix.push_str(delta);
-            if last_progress.elapsed() >= std::time::Duration::from_millis(40) {
+            if (prefix.len() <= 2048 && delta.contains('}')) || last_progress.elapsed() >= std::time::Duration::from_millis(40) {
                 on_partial(&prefix);
                 last_progress = std::time::Instant::now();
             }

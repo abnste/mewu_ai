@@ -9,6 +9,14 @@ const textInput=(input,resumed)=>{
 const soul=input=>(input.messages??[]).filter(m=>m.role==='system'||m.role==='developer').map(m=>m.content).join('\n\n');
 const imagesForTurn=(input,resumed)=>resumed&&Array.isArray(input.currentImages)?input.currentImages:input.images??[];
 const stream=(ctx,kind,text)=>text?ctx.events.emit(kind,text):Promise.resolve();
+// Only an explicit missing checkpoint can be recovered before dispatch.
+async function restoreOrCreate(id,restore,create){
+  if(id){
+    try{return {value:await restore(id),resumed:true};}
+    catch(error){if(error?.providerCode!=='SESSION_MISSING')throw error;}
+  }
+  return {value:await create(),resumed:false};
+}
 export function codexEffort(models,config){
   const requested=config.effort?.trim();if(!requested)return undefined;
   const selected=models.find(model=>model.id===config.model)||models.find(model=>model.default)||models[0];
@@ -25,14 +33,14 @@ export async function connectCodex(ctx,config){
     await peer.request('initialize',{clientInfo:{name:'mewu_agent_connectors',title:'Mewu',version:'0.1.0'}});
     await peer.send({method:'initialized',params:{}});
     const account=await peer.request('account/read',{refreshToken:false});
-    if(!account.account&&account.requiresOpenaiAuth!==false)throw Error('请先在 Codex 官方客户端登录');
+    if(!account.account&&account.requiresOpenaiAuth!==false)throw providerFailure('AUTH_REQUIRED','请先在 Codex 官方客户端登录');
     const models=[];let cursor=null;
     for(let page=0;page<8;page++){
       const result=await peer.request('model/list',{limit:100,includeHidden:false,cursor});
       for(const model of result.data??[])models.push({id:model.model,name:model.displayName??model.model,default:model.isDefault===true,image:(model.inputModalities??[]).includes('image'),efforts:(model.supportedReasoningEfforts??[]).map(v=>v.reasoningEffort)});
       cursor=result.nextCursor;if(!cursor)break;if(page===7)throw Error('模型目录分页过多');
     }
-    if(config.model&&!models.some(m=>m.id===config.model))throw Error('所选 Codex 模型不可用');
+    if(config.model&&!models.some(m=>m.id===config.model))throw providerFailure('MODEL_UNAVAILABLE','所选 Codex 模型不可用');
     return {peer,models};
   }catch(error){await peer.close();throw error;}
 }
@@ -48,8 +56,9 @@ export async function runCodex(ctx,config,input,session,checkpoint=async()=>{}){
     const model=config.model||models.find(value=>value.default)?.id;
     const effort=codexEffort(models,{...config,model});
     const options={cwd:peer.cwd,...(model?{model}:{}),approvalPolicy:'on-request',sandbox:'read-only',config:configOverrides,developerInstructions:soul(input)};
-    const resumed=Boolean(session?.id);
-    const thread=await peer.request(resumed?'thread/resume':'thread/start',resumed?{...options,threadId:session.id}:{...options,ephemeral:false});
+    const {value:thread,resumed}=await restoreOrCreate(session?.id,
+      threadId=>peer.request('thread/resume',{...options,threadId}),
+      ()=>peer.request('thread/start',{...options,ephemeral:false}));
     const threadId=thread.thread?.id;if(typeof threadId!=='string'||!threadId)throw Error('Codex 未返回会话标识');
     await checkpoint({id:threadId});
     const content=[{type:'text',text:textInput(input,resumed)}],bindings=[];
@@ -85,8 +94,9 @@ export async function connectAcp(ctx,config,previous){
   try{
     const initialized=await peer.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'mewu',title:'Mewu',version:'0.1.0'}});
     if(initialized.protocolVersion!==1)throw Error('ACP 协议版本不匹配');
-    const resumed=Boolean(previous?.id&&initialized.agentCapabilities?.loadSession===true);
-    const session=await peer.request(resumed?'session/load':'session/new',{...(resumed?{sessionId:previous.id}:{}),cwd:peer.cwd,mcpServers:[]});
+    const {value:session,resumed}=await restoreOrCreate(initialized.agentCapabilities?.loadSession===true&&previous?.id,
+      sessionId=>peer.request('session/load',{sessionId,cwd:peer.cwd,mcpServers:[]}),
+      ()=>peer.request('session/new',{cwd:peer.cwd,mcpServers:[]}));
     if(resumed)session.sessionId=previous.id;
     if(typeof session.sessionId!=='string'||!session.sessionId||session.sessionId.length>1024)throw Error('Agent 未返回 ACP 会话');
     const modelOption=session.configOptions?.find(option=>option.category==='model');
@@ -100,7 +110,7 @@ export async function connectAcp(ctx,config,previous){
 export async function selectAcpModel(connection,model){
   if(!model)return;
   const {peer,session,models}=connection;
-  if(!models.some(value=>value.id===model))throw Error('该 Agent 未提供所选模型');
+  if(!models.some(value=>value.id===model))throw providerFailure('MODEL_UNAVAILABLE','该 Agent 未提供所选模型');
   const option=session.configOptions?.find(value=>value.category==='model');
   // Some clients reject even a redundant model change. The advertised current
   // selection already satisfies the request; do not mutate it unnecessarily.
@@ -111,10 +121,11 @@ export async function selectAcpModel(connection,model){
       :await peer.request('session/set_model',{sessionId:session.sessionId,modelId:model});
     const current=result.configOptions?.find(value=>value.category==='model')?.currentValue;
     if(current!==undefined&&current!==model)throw Error('selection not applied');
-  }catch{
+  }catch(error){
+    if(['AUTH_REQUIRED','QUOTA_EXCEEDED','CONNECTION_FAILED'].includes(error?.providerCode))throw error;
     // Never leak an upstream error body (which can contain credentials/paths),
     // silently switch models or retry a prompt after an uncertain failure.
-    throw Error('该 Agent 无法切换到所选模型，请选择默认模型或更新官方客户端');
+    throw providerFailure('MODEL_UNAVAILABLE','该 Agent 无法切换到所选模型，请选择默认模型或更新官方客户端');
   }
 }
 export async function runAcp(ctx,config,input,previous,checkpoint=async()=>{}){

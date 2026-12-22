@@ -34,8 +34,9 @@ export async function subscribePinObjects(accept: (objects: PinObject[]) => void
     try {
       const result = await invoke<PinObject[]>('get_pin_objects');
       if (!disposed && token === serial) {
-        if (!Array.isArray(result) || !result.every(validPinObject)) throw Error('无法读取贴图对象');
-        accept(result);
+        if (!Array.isArray(result)) throw Error('无法读取贴图对象');
+        // A minimized or closing window must not invalidate its siblings.
+        accept(result.filter(validPinObject));
       }
     } catch (cause) { if (!disposed && token === serial) error(cause); }
   };

@@ -6,7 +6,7 @@ use std::{
     fs::File,
     io::{Cursor, Read, Seek, SeekFrom},
     path::Path,
-    sync::Arc,
+    sync::{mpsc, Arc, Mutex},
 };
 use tauri::{AppHandle, Manager};
 use tiny_http::{Header, Response, ResponseBox, Server, StatusCode};
@@ -43,17 +43,19 @@ impl ContentServer {
     /// is not the security boundary. The native ACL must reject every such call.
     pub fn serve(self, app: AppHandle) {
         let server = Arc::new(self);
-        // A video response can remain open while playback is paused. Keep disk
-        // and socket work off the UI thread without spawning per-request threads.
+        // Paused WebViews may stop reading for hours. Video socket writes
+        // must never occupy the readers that bootstrap images and new pins.
+        let video = Arc::new(std::sync::OnceLock::new());
         for _ in 0..3 {
             let worker = Arc::clone(&server);
             let app = app.clone();
-            std::thread::spawn(move || worker.serve_requests(app));
+            let video = video.clone();
+            std::thread::spawn(move || worker.serve_requests(app, video));
         }
-        server.serve_requests(app);
+        server.serve_requests(app, video);
     }
 
-    fn serve_requests(&self, app: AppHandle) {
+    fn serve_requests(&self, app: AppHandle, video: Arc<std::sync::OnceLock<mpsc::SyncSender<VideoWrite>>>) {
         for request in self.server.incoming_requests() {
             let hosts: Vec<&str> = request
                 .headers()
@@ -99,9 +101,44 @@ impl ContentServer {
                 document_response(404, Vec::new(), "text/plain; charset=utf-8").boxed()
             });
             // No access log: UUIDs identify private local documents.
-            let _ = request.respond(response);
+            if request.method().as_str() == "GET" && is_video_stream(&response) {
+                if let Err(err) = video.get_or_init(video_writers).try_send((request, response)) {
+                    let (request, _) = match err {
+                        mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
+                    };
+                    let _ = request.respond(document_response(503, vec![], "text/plain"));
+                }
+            } else {
+                let _ = request.respond(response);
+            }
         }
     }
+}
+
+fn is_video_stream(response: &ResponseBox) -> bool {
+    matches!(response.status_code().0, 200 | 206)
+        && response.headers().iter().any(|h| h.field.equiv("Content-Type") && h.value.as_str() == "video/mp4")
+}
+
+type VideoWrite = (tiny_http::Request, ResponseBox);
+
+fn video_writers() -> mpsc::SyncSender<VideoWrite> {
+    // Bound both threads and outstanding file leases. Allocate workers only
+    // once per server, not once per seek or playback request.
+    let (tx, rx) = mpsc::sync_channel::<VideoWrite>(8);
+    let queue = Arc::new(Mutex::new(rx));
+    for _ in 0..8 {
+        let queue = queue.clone();
+        std::thread::spawn(move || loop {
+            let job = match queue.lock() {
+                Ok(rx) => rx.recv(),
+                Err(_) => return,
+            };
+            let Ok((request, response)) = job else { return };
+            let _ = request.respond(response);
+        });
+    }
+    tx
 }
 
 struct LeasedImageReader {
@@ -561,6 +598,8 @@ mod tests {
         };
         let response = asset_response(&asset, &fixture.0, Some("bytes=4-7")).unwrap();
         assert_eq!(response.status_code(), StatusCode(206));
+        assert!(is_video_stream(&response));
+        assert!(!is_video_stream(&document_response(200, vec![1], "image/png").boxed()));
         assert_eq!(response.data_length(), Some(4));
         assert!(response
             .headers()

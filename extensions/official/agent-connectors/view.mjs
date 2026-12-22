@@ -50,7 +50,7 @@ async function perform(type){
    const result=await mewu.call({type,provider:selected,...(type==='detect'?{}:{config:config(),expected:data.connections[selected]||null})});
    if(disposed)return;
    if(type==='detect'){if(!result.executable)throw Error(selected==='workbuddy'?'未找到 WorkBuddy 桌面客户端或 CodeBuddy CLI，请检查安装位置或手动填写。':'未找到可用程序，请先安装官方 CLI，或填写运行程序及启动参数。');$('executable').value=result.executable;$('args').value=JSON.stringify(result.args);$('env').value=JSON.stringify(result.env||{});transport=result.transport||'stdio';launchMode=result.launchMode||'manual';drawTransport();$('status').textContent='已找到';}
-   if(type==='test'){if(!result.ok)throw Error(result.error||'连接失败');models=result.models.map(m=>({id:m.id,name:m.name||m.id}));if(!$('model').value&&result.models.some(m=>m.default))$('model').value=result.models.find(m=>m.default).id;$('status').textContent='服务可连接'+(result.image?' · 支持图片':'');}
+   if(type==='test'){if(!result.ok)throw Error(result.error||'连接失败');models=result.models.map(m=>({id:m.id,name:m.name||m.id}));if(!$('model').value&&result.models.some(m=>m.default))$('model').value=result.models.find(m=>m.default).id;$('status').textContent=(models.length?'已读取模型列表':'已连接服务')+(result.image?' · 支持图片':'');}
    if(type==='save'){data.connections[selected]=result.config;drafts.delete(selected);$('status').textContent='已保存';}
  }catch(e){$('status').textContent='';$('error').textContent=e.message||'操作失败';}finally{busy=false;controls();}
 }

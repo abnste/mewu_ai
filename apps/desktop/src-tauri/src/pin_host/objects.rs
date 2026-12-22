@@ -85,7 +85,9 @@ pub async fn get_pin_objects(
                     f64::from(rect.width.saturating_sub(padding * 2)) / f64::from(viewport.width);
                 object.display_height =
                     f64::from(rect.height.saturating_sub(padding * 2)) / f64::from(viewport.height);
-                result.push(object);
+                if object.display_width > 0. && object.display_height > 0. {
+                    result.push(object);
+                }
             }
         }
     }

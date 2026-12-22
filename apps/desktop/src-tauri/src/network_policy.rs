@@ -1,13 +1,47 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One policy for new outbound HTTP clients. Local Agent/MCP endpoints stay direct.
 use crate::system_preferences::{validate_proxy, ProxyMode, SystemPreferences};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 struct Policy {
     mode: ProxyMode,
     url: String,
 }
+// Reuse connections across tool turns and translation batches. Authentication
+// is always request-local. Loopback clients must never inherit a remote proxy.
+struct CachedClient {
+    local: bool,
+    created: Instant,
+    client: reqwest::Client,
+}
+static MODEL_CLIENTS: Mutex<Vec<CachedClient>> = Mutex::new(Vec::new());
+
+pub(crate) fn model_client(url: &url::Url) -> Result<reqwest::Client, String> {
+    let local = is_local(url);
+    let policy = policy().read().map_err(|_| "网络代理设置不可用")?;
+    let mut clients = MODEL_CLIENTS.lock().map_err(|_| "无法创建连接")?;
+    clients.retain(|item| item.created.elapsed() < Duration::from_secs(120));
+    if let Some(cached) = clients.iter().find(|item| item.local == local) {
+        return Ok(cached.client.clone());
+    }
+    let builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(600))
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(2)
+        .redirect(reqwest::redirect::Policy::none());
+    let builder = if local {
+        builder.no_proxy()
+    } else {
+        apply_policy(builder, policy.as_ref().map_err(Clone::clone)?)?
+    };
+    let client = builder.build().map_err(|_| "无法创建连接")?;
+    clients.push(CachedClient { local, created: Instant::now(), client: client.clone() });
+    Ok(client)
+}
+
 static POLICY: OnceLock<RwLock<Result<Policy, String>>> = OnceLock::new();
 fn policy() -> &'static RwLock<Result<Policy, String>> {
     POLICY.get_or_init(|| {
@@ -26,12 +60,15 @@ pub fn initialize(value: Result<SystemPreferences, crate::system_preferences::Er
         .map_err(|e| e.to_string());
     if let Ok(mut state) = policy().write() {
         *state = next;
+        if let Ok(mut clients) = MODEL_CLIENTS.lock() { clients.clear(); }
     }
 }
 pub fn configure(value: &SystemPreferences) -> Result<(), String> {
     validate_proxy(value.network_proxy_mode, &value.network_proxy_url)
         .map_err(|e| e.to_string())?;
-    *policy().write().map_err(|_| "网络代理设置不可用")? = Ok(Policy {
+    let mut state = policy().write().map_err(|_| "网络代理设置不可用")?;
+    MODEL_CLIENTS.lock().map_err(|_| "网络代理设置不可用")?.clear();
+    *state = Ok(Policy {
         mode: value.network_proxy_mode,
         url: value.network_proxy_url.clone(),
     });
