@@ -16,7 +16,7 @@ prefix=Path('/packet/replacement')
 evidence=Path('/packet/evidence')
 fax_source=src/'libtiff/tif_fax3.c'
 before=fax_source.read_text(encoding='utf-8')
-assert hashlib.sha256(fax_source.read_bytes()).hexdigest()=='39e9afb2666efbd47120a3c365ecf653ff2800bd2a4d3aa1c8536db45479dcff'
+assert hashlib.sha256(fax_source.read_bytes()).hexdigest()=='3f6f0b2e39760516c0f4767ab3731668bb01e2ad3e975a7240263fbeddf0e019'
 old_line='dsp->nruns = TIFFroundup_32(rowpixels,32);'
 assert before.count(old_line)==1
 after=before.replace(old_line,'dsp->nruns = TIFFroundup_32(rowpixels + 1,32);')
