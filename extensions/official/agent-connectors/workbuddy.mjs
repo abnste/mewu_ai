@@ -39,6 +39,9 @@ export const bootstrap=String.raw`
 const http=require('node:http'),net=require('node:net'),readline=require('node:readline'),{spawn}=require('node:child_process');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 ${desktopProductEnvironment.toString()}
+// Signal zero checks existence. An elevated desktop client may be running
+// even when this unelevated bridge cannot signal it.
+const desktopAlive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code==='EPERM';}};
 const config=JSON.parse(process.argv[1]);let child,port,connection,stopped=false,managed,control;
 let leaseServer;const leaseSockets=new Set();
 const closeLease=()=>{for(const socket of leaseSockets)socket.destroy();leaseServer?.close();};
@@ -97,7 +100,7 @@ async function startManagedDesktop(){
  managed={sessionId};
  const lease=await createLease();
  const args=['--eval','('+managedEntrypoint.toString()+')()',JSON.stringify({cli:config.cli,args:[...config.args.filter(arg=>arg!=='--acp'),'--serve','--host','127.0.0.1'],lease})];
- const productEnv=desktopProductEnvironment({fs,path,root,cli:config.cli,env:process.env,isAlive:pid=>{try{process.kill(pid,0);return true;}catch{return false;}}});
+ const productEnv=desktopProductEnvironment({fs,path,root,cli:config.cli,env:process.env,isAlive:desktopAlive});
  const result=await desktopCall('session.create',{sessionId,command:process.execPath,args,cwd:process.cwd(),env:{...process.env,...productEnv,CODEBUDDY_CONFIG_DIR:root,WORKBUDDY_CONFIG_DIR:root,...(record.epochAddress?{SANDBOX_CENTER_IPC_ADDRESS:record.epochAddress}:{})},port:0,cols:80,rows:24});
  if(result?.sessionId!==sessionId||!Number.isInteger(result.pid)||typeof result.runtimeId!=='string')throw Error('Invalid desktop session');
  managed.runtimeId=result.runtimeId;
@@ -136,7 +139,7 @@ const ready=(async()=>{
  if(stopped)return;
  const listener=net.createServer();await new Promise((resolve,reject)=>{listener.once('error',reject);listener.listen(0,'127.0.0.1',resolve);});port=listener.address().port;await new Promise(resolve=>listener.close(resolve));
  const root=path.resolve(process.env.WORKBUDDY_CONFIG_DIR?.trim()||process.env.CODEBUDDY_CONFIG_DIR?.trim()||path.join(os.homedir(),'.workbuddy'));
- const product=desktopProductEnvironment({fs,path,root,cli:config.cli,env:process.env,isAlive:pid=>{try{process.kill(pid,0);return true;}catch{return false;}}});
+ const product=desktopProductEnvironment({fs,path,root,cli:config.cli,env:process.env,isAlive:desktopAlive});
  child=spawn(process.execPath,[config.cli,...config.args.filter(arg=>arg!=='--acp'),'--serve','--host','127.0.0.1','--port',String(port)],{cwd:process.cwd(),env:{...process.env,...product,CODEBUDDY_CONFIG_DIR:root,CODEBUDDY_GATEWAY_AUTH:'password',CODEBUDDY_GATEWAY_PASSWORD:gatewayPassword},stdio:['pipe','pipe','pipe'],windowsHide:true});
  child.stdout.resume();child.stderr.resume();let exited=false;child.once('exit',()=>{exited=true;});child.once('error',()=>{exited=true;});
  const until=Date.now()+24000;while(Date.now()<until&&!exited&&!stopped){try{const value=await request('POST','/api/v1/acp/connect');if(typeof value?.connectionId==='string'&&value.connectionId){connection=value.connectionId;return;}}catch{}await new Promise(resolve=>setTimeout(resolve,150));}

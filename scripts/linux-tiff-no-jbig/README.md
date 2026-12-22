@@ -1,8 +1,8 @@
 # Linux TIFF dependency preparation
 
 This packet builds a replacement `libtiff.so.5` from the authenticated Ubuntu
-Jammy source package `4.3.0-6ubuntu0.13`. The four source-file SHA256 values are
-locked in `acquire_source.py`; all 48 Ubuntu patches are applied. If the current
+Jammy source package `4.3.0-6ubuntu0.15`. The four source-file SHA256 values are
+locked in `acquire_source.py`; all 55 Ubuntu patches are applied. If the current
 authenticated source version changes, the build stops for an explicit profile
 review. It never falls back to a bare upstream release archive.
 

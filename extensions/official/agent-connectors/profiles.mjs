@@ -67,10 +67,23 @@ async function detectWorkBuddyDesktop(ctx,platform){
   if(!roots.length)return {executable:'',platform};
   const candidates=roots.flatMap(root=>platform==='macos'?[root+'/MacOS/WorkBuddy',root+'/MacOS/Electron']:[root+'/WorkBuddy.exe']);
   const scripts=roots.flatMap(root=>['bin/codebuddy','dist/codebuddy.js'].map(name=>root+(platform==='macos'?'/Resources':'/resources')+'/app.asar.unpacked/cli/'+name));
-  const bundle=await ctx.processes.resolve(candidates,scripts);
+  // On Windows the root executable can be an updater stub. Resolve a
+  // versioned runtime first and require both files to share the same root.
+  const bundles=[];
+  if(platform==='windows'&&(await ctx.runtime?.describe?.())?.capabilities?.includes('process.installation-search')){
+    const found=await ctx.processes.resolve([],[],roots.map(root=>({root:root+'/versions',relativePath:'WorkBuddy-app.exe'})));
+    const executables=found.executables.filter(exe=>/[\\/]versions[\\/][^\\/]+[\\/]WorkBuddy-app\.exe$/i.test(exe)).slice(0,24);
+    if(executables.length){
+      const files=executables.flatMap(exe=>['bin/codebuddy','dist/codebuddy.js'].map(name=>
+        scriptPath(exe).replace(/[\\/][^\\/]+$/,'')+'/resources/app.asar.unpacked/cli/'+name));
+      const resolved=await ctx.processes.resolve([],files);
+      bundles.push({platform,executables,files:resolved.files});
+    }
+  }
+  bundles.push(await ctx.processes.resolve(candidates,scripts));
   const comparable=value=>{const path=scriptPath(value).replaceAll('\\','/');return platform==='windows'?path.toLowerCase():path;};
-  for(const executable of bundle.executables){
-    const root=comparable(executable).replace(/\/(?:MacOS\/(?:WorkBuddy|Electron)|WorkBuddy\.exe)$/i,'');
+  for(const bundle of bundles)for(const executable of bundle.executables){
+    const root=comparable(executable).replace(/\/(?:MacOS\/(?:WorkBuddy|Electron)|WorkBuddy(?:-app)?\.exe)$/i,'');
     const script=(bundle.files??[]).find(path=>comparable(path).startsWith(root+'/'));
     if(script)return {executable,args:[scriptPath(script)],launchMode:'auto',transport:'workbuddy-http',env:{ELECTRON_RUN_AS_NODE:'1',CODEBUDDY_FORCE_LITE_WB_BUNDLE:'1',CODEBUDDY_CONFIG_DIR:'${home}/.workbuddy'},platform:bundle.platform};
   }

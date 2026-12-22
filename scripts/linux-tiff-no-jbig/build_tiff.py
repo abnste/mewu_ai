@@ -28,7 +28,7 @@ assert fax_source.read_text(encoding='utf-8')==after
 backport={'upstreamCommit':'8a4f6b587be4fa7bb39fe17f5f9dec52182ab26e',
           'officialSource':'https://gitlab.com/libtiff/libtiff/-/commit/8a4f6b587be4fa7bb39fe17f5f9dec52182ab26e',
           'issue':'https://gitlab.com/libtiff/libtiff/-/issues/513',
-          'reason':'Valid width32 alternating black/white fax3 fails in exact original and unmodified patched Ubuntu baseline. Preserve regression fixture; port only official core one-line fix, retaining all48 Ubuntu patches.',
+          'reason':'Valid width32 alternating black/white fax3 fails in exact original and unmodified patched Ubuntu baseline. Preserve regression fixture; port only official core one-line fix, retaining the verified Ubuntu patch series.',
           'beforeSha256':hashlib.sha256(before.encode()).hexdigest(),'afterSha256':hashlib.sha256(after.encode()).hexdigest(),
           'patchSha256':hashlib.sha256(patch_path.read_bytes()).hexdigest()}
 (evidence/'upstream-backport.json').write_text(json.dumps(backport,indent=2)+'\n',encoding='utf-8')

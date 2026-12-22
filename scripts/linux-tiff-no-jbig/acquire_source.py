@@ -17,8 +17,8 @@ assert version == os.environ['TIFF_SOURCE_VERSION'], ('Current authenticated sou
 expected_sha256 = {
     'tiff_4.3.0.orig.tar.gz': '0e46e5acb087ce7d1ac53cf4f56a09b221537fc86dfc5daaad1c2e89e1b37ac8',
     'tiff_4.3.0.orig.tar.gz.asc': '6e41d0a4c042d2903f28534eb696a16409ccde9aaa2d02d06b5daaabbfb94aa7',
-    'tiff_4.3.0-6ubuntu0.13.debian.tar.xz': '5f73e950e9026c687f79294866d003810d7647ebefa0d4c9ba7bc34985cbdf07',
-    'tiff_4.3.0-6ubuntu0.13.dsc': '9db6c768cc538e9ae1767fa2a49264d1f18750b32d72d89e4685c500da53580b',
+    'tiff_4.3.0-6ubuntu0.15.debian.tar.xz': 'c99ab2709d1803e0c436fc3d8231172c9280490ec619269f49ae949f12fcc513',
+    'tiff_4.3.0-6ubuntu0.15.dsc': '82b68f7bada3e8b0acc4a8cafafe8c7ff11701b341d2ca84431ffe932d6f731f',
 }
 subprocess.run(['apt-get', 'source', '--download-only', 'tiff=' + version], cwd=directory, check=True)
 checksums = latest['Checksums-Sha256']
@@ -37,7 +37,7 @@ assert parsed_dsc['Version'] == version
 subprocess.run(['dpkg-source', '-x', str(dsc), str(directory / 'patched')], check=True)
 patched = directory / 'patched'
 patches = (patched / '.pc/applied-patches').read_text(encoding='utf-8').splitlines()
-assert len(patches)==48, 'Pinned Ubuntu patch set changed'
+assert len(patches)==55, 'Pinned Ubuntu patch set changed'
 patch_records = [{'name': name, 'sha256': hashlib.sha256((patched / 'debian/patches' / name).read_bytes()).hexdigest()} for name in patches]
 evidence = {'sourcePackage': 'tiff', 'version': version, 'repositorySelection': 'Latest authenticated jammy/jammy-updates/jammy-security apt source index; no bare upstream archive.',
             'sourceFiles': files, 'ubuntuAppliedPatches': patch_records,
