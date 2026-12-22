@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {validateConfig,resolveConfig} from './profiles.mjs';
+import {providerFailure} from './rpc.mjs';
 import {connectCodex,connectAcp,selectAcpModel} from './adapters.mjs';
 
 const selectionKey=(profile,context)=>{
@@ -8,7 +9,7 @@ const selectionKey=(profile,context)=>{
 };
 export async function configured(ctx,profile){
   const value=(await ctx.configuration.get('connections'))?.[profile.id];
-  if(!value)throw Error('请先在外部 Agent 设置中检测并保存连接');
+  if(!value)throw providerFailure('CONNECTION_FAILED','请先在外部 Agent 设置中检测并保存连接');
   return resolveConfig(ctx,validateConfig(value,profile),profile);
 }
 export async function selectedConfig(ctx,profile,context){

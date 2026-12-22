@@ -10,7 +10,7 @@ Linux AppImage 用户请更新至 Mewu 1.0.11 或更高版本，避免宿主的�
 
 1. 安装插件，打开设置 → 外部 Agent。
 2. 选择平台，自动检测或填写运行程序。Node/Python CLI 应选择本机运行程序，将入口脚本放在 JSON 启动参数的第一项。
-3. 点击测试连接，选择服务返回的模型并保存。Codex 留空时采用当前模型目录声明的默认模型，避免本机旧默认值失效。
+3. 点击测试连接，保持模型为空或选择“使用客户端默认模型”即可跟随默认值。选择具体模型会固定其 ID。如果该模型从目录中消失，重新选择并保存。Codex 留空时采用当前模型目录声明的默认模型，避免本机旧默认值失效。
 4. 在对话条的 Agent 菜单选择执行引擎，再从模型菜单选择该客户端实际提供的模型。原角色的人格、灵魂设定不变；引擎绑定属于角色，模型选择属于当前角色的当前会话。
 
 自动检测保存为动态定位，客户端升级后重新定位；手工编辑程序或启动参数会切回手动模式，插件不会覆盖用户指定的路径。支持原生 CLI、官方 Node/npm 安装及明确的用户自定义运行程序；不启动 cmd/PowerShell 包装器。Node 脚本与参数分别传递，支持空格及中文目录。不同安装器、登录状态和模型权限仍需分别验证，自动检测不代表所有客户端或模型都可用。
@@ -49,7 +49,7 @@ WorkBuddy 桌面桥接同时接受 ACP 的 `application/json` 单次响应和 `t
 入口为 `index.mjs`，无需 Node 依赖随插件安装。使用项目 SDK 打包器生成安装 ZIP，README 和测试文件不放入运行包。
 
 ```sh
-node tools/extension-market/cli.mjs pack extensions/official/agent-connectors --out out/agent-connectors-0.1.10.zip --file profiles.mjs --file rpc.mjs --file adapters.mjs --file view.mjs --file workbuddy.mjs --file catalog.mjs --validator /path/to/mewu-plugin-validator
+node tools/extension-market/cli.mjs pack extensions/official/agent-connectors --out out/agent-connectors-0.1.11.zip --file profiles.mjs --file rpc.mjs --file adapters.mjs --file view.mjs --file workbuddy.mjs --file catalog.mjs --validator /path/to/mewu-plugin-validator
 ```
 
 协议文档：[ACP v1](https://agentclientprotocol.com/protocol/v1/overview)、[Codex App Server](https://developers.openai.com/codex/app-server)、[MiniMax Code](https://github.com/MiniMax-AI/minimax-code)、[CodeBuddy ACP](https://www.codebuddy.ai/docs/cli/acp)、[Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp/)。

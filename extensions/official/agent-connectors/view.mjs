@@ -25,10 +25,15 @@ button:hover{background:var(--field)}button:disabled{opacity:.45;cursor:default}
 const $=id=>document.getElementById(id);let data,selected='codex',busy=true,disposed=false,transport='stdio',launchMode='manual';
 const drafts=new Map();
 let models=[],modelIndex=-1,allModels=false;
-const modelValues=()=>{const query=allModels?'':$('model').value.toLowerCase();return models.filter(m=>(m.name+' '+m.id).toLowerCase().includes(query));};
+const clientDefault={id:'',name:'使用客户端默认模型'};
+function modelValues(){
+ const query=allModels?'':$('model').value.toLowerCase();
+ const matches=models.filter(m=>(m.name+' '+m.id).toLowerCase().includes(query));
+ return models.length&&!query?[clientDefault,...matches]:matches;
+}
 function hideModels(){$('models').hidden=true;$('model').setAttribute('aria-expanded','false');modelIndex=-1;allModels=false;}
-function drawModels(){const values=modelValues();$('models').replaceChildren(...values.map((m,index)=>{const option=document.createElement('div');option.className='model-option';option.role='option';option.setAttribute('aria-selected',String(modelIndex===index));option.textContent=m.name===m.id?m.id:m.name+' · '+m.id;option.onpointerdown=e=>{e.preventDefault();$('model').value=m.id;hideModels();};return option;}));$('models').hidden=!values.length;$('model').setAttribute('aria-expanded',String(values.length>0));}
-$('choose-model').onclick=()=>{if($('models').hidden){allModels=true;modelIndex=models.findIndex(m=>m.id===$('model').value);$('model').focus();drawModels();}else hideModels();};$('model').oninput=()=>{allModels=false;modelIndex=-1;drawModels();};
+function drawModels(){const values=modelValues();$('models').replaceChildren(...values.map((m,index)=>{const option=document.createElement('div');option.className='model-option';option.role='option';option.setAttribute('aria-selected',String(modelIndex===index));option.textContent=!m.id||m.name===m.id?m.name:m.name+' · '+m.id;option.onpointerdown=e=>{e.preventDefault();$('model').value=m.id;hideModels();};return option;}));$('models').hidden=!values.length;$('model').setAttribute('aria-expanded',String(values.length>0));}
+$('choose-model').onclick=()=>{if($('models').hidden){allModels=true;modelIndex=modelValues().findIndex(m=>m.id===$('model').value);$('model').focus();drawModels();}else hideModels();};$('model').oninput=()=>{allModels=false;modelIndex=-1;drawModels();};
 $('model').onkeydown=e=>{if(e.key==='Escape'&&!$('models').hidden){e.preventDefault();e.stopPropagation();hideModels();}if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if($('models').hidden)allModels=true;const count=modelValues().length;modelIndex=count?(modelIndex<0?(e.key==='ArrowDown'?0:count-1):(modelIndex+(e.key==='ArrowDown'?1:-1)+count)%count):-1;drawModels();}if(e.key==='Enter'&&!$('models').hidden&&modelIndex>=0){e.preventDefault();$('model').value=modelValues()[modelIndex].id;hideModels();}};
 document.addEventListener('pointerdown',e=>{if(!$('model-field').contains(e.target))hideModels();});
 function config(){const args=JSON.parse($('args').value||'[]'),env=JSON.parse($('env').value||'{}');if(!Array.isArray(args)||!args.every(v=>typeof v==='string'))throw Error('启动参数需要填写 JSON 字符串数组');if(!env||Array.isArray(env)||typeof env!=='object'||!Object.values(env).every(v=>typeof v==='string'))throw Error('环境变量需要填写 JSON 字符串对象');return{executable:$('executable').value.trim(),args,launchMode,...(selected==='workbuddy'&&transport==='workbuddy-http'?{transport}:{}),...(Object.keys(env).length?{env}:{}),model:$('model').value.trim(),cwd:$('cwd').value.trim(),effort:$('effort').value.trim()};}
@@ -50,7 +55,14 @@ async function perform(type){
    const result=await mewu.call({type,provider:selected,...(type==='detect'?{}:{config:config(),expected:data.connections[selected]||null})});
    if(disposed)return;
    if(type==='detect'){if(!result.executable)throw Error(selected==='workbuddy'?'未找到 WorkBuddy 桌面客户端或 CodeBuddy CLI，请检查安装位置或手动填写。':'未找到可用程序，请先安装官方 CLI，或填写运行程序及启动参数。');$('executable').value=result.executable;$('args').value=JSON.stringify(result.args);$('env').value=JSON.stringify(result.env||{});transport=result.transport||'stdio';launchMode=result.launchMode||'manual';drawTransport();$('status').textContent='已找到';}
-   if(type==='test'){if(!result.ok)throw Error(result.error||'连接失败');models=result.models.map(m=>({id:m.id,name:m.name||m.id}));if(!$('model').value&&result.models.some(m=>m.default))$('model').value=result.models.find(m=>m.default).id;$('status').textContent=(models.length?'已读取模型列表':'已连接服务')+(result.image?' · 支持图片':'');}
+   if(type==='test'){if(!result.ok)throw Error(result.error||'连接失败');models=result.models.map(m=>({id:m.id,name:m.name||m.id}));const chosen=$('model').value.trim();
+   // A catalog refresh must not convert a moving default into a pinned ID.
+   if(chosen&&models.length&&!models.some(m=>m.id===chosen)){
+     $('status').textContent='';
+     $('error').textContent='已选模型不在当前列表中，请重新选择或使用客户端默认模型。';
+     return;
+   }
+   $('status').textContent=(models.length?'已读取模型列表':'已连接服务')+(result.image?' · 支持图片':'');}
    if(type==='save'){data.connections[selected]=result.config;drafts.delete(selected);$('status').textContent='已保存';}
  }catch(e){$('status').textContent='';$('error').textContent=e.message||'操作失败';}finally{busy=false;controls();}
 }
