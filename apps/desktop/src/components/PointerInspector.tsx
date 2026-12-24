@@ -23,6 +23,7 @@ export default function PointerInspector(props: Props) {
   let pointer: { x: number; y: number } | undefined, request: PointerSampleRequest | undefined;
   let disposed = false, version = 0, copying = false;
   const [copied, setCopied] = createSignal<string>();
+  const [noticePosition, setNoticePosition] = createSignal({left:0,top:0});
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   function dismissNotice() {
     clearTimeout(noticeTimer);
@@ -67,6 +68,20 @@ export default function PointerInspector(props: Props) {
       if (!current()) return;
       await writeClipboardText(value.hex);
       if (disposed || origin !== identity() || !document.hasFocus()) return;
+      const box = pointerPopupPosition(point.x, point.y, innerWidth, innerHeight, {width:156,height:38});
+      if (box) {
+        // Keep the confirmation beside the sampled pixel, opposite the magnifier.
+        const loupe = location();
+        const above = point.y - 54, below = point.y + 16;
+        if (loupe && loupe.top > point.y && above >= 4) box.top = above;
+        else if (loupe && loupe.top < point.y && below + 42 <= innerHeight) box.top = below;
+        else if (loupe) {
+          const otherSide = loupe.left > point.x ? point.x - 172 : point.x + 16;
+          if (otherSide >= 4 && otherSide + 160 <= innerWidth) box.left = otherSide;
+          else box.top = Math.max(4, Math.min(innerHeight - 42, loupe.top > point.y ? loupe.top + size().height + 6 : loupe.top - 44));
+        }
+        setNoticePosition(box);
+      }
       setCopied(value.hex);
       noticeTimer = setTimeout(dismissNotice, 1400);
     }).catch(error => {
@@ -99,7 +114,7 @@ export default function PointerInspector(props: Props) {
     document.documentElement.removeEventListener('pointerleave', hide); document.removeEventListener('focusin', focus); document.removeEventListener('visibilitychange', visibility);
   });
   return <><Show when={copied()}>{hex =>
-    <div role="status" class="pointer-color-notice"><i style={{ background: hex() }} />{t('已复制')} <code>{hex()}</code></div>
+    <div role="status" class="pointer-color-notice" style={{left:`${noticePosition().left}px`,top:`${noticePosition().top}px`}}><i style={{ background: hex() }} />{t('已复制')} <code>{hex()}</code></div>
   }</Show><Show when={sample() && location()}><div ref={popup} class="pointer-inspector" style={{ left: `${location()!.left}px`, top: `${location()!.top}px` }} aria-hidden="true">
     <div class="pointer-color"><i style={{ background: sample()!.hex }} /><span>{sample()!.hex}</span></div>
     <div class="pointer-magnifier"><img src={sample()!.dataUrl} alt="" draggable={false} onError={hide} /><svg viewBox="0 0 90 90"><path class="pointer-cross-outline" d="M0 45H41.2 M48.8 45H90 M45 0V41.2 M45 48.8V90" /><path class="pointer-cross" d="M0 45H41.2 M48.8 45H90 M45 0V41.2 M45 48.8V90" /><rect class="pointer-pixel-outline" x="43.2" y="43.2" width="3.6" height="3.6" /><rect class="pointer-pixel" x="43.2" y="43.2" width="3.6" height="3.6" /></svg></div>

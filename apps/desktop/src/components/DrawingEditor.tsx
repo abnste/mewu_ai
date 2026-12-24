@@ -57,7 +57,7 @@ export default function DrawingEditor(props:Props) {
     historyAvailable:redo=>{const step=(redo?props.region.drawingHistory?.redo:props.region.drawingHistory?.undo)?.at(-1);return Boolean(step&&(!props.documentOnly||richDocumentHistoryStep(step)));},
     historyStep:redo=>(redo?props.region.drawingHistory?.redo:props.region.drawingHistory?.undo)?.at(-1),
     history:()=>props.region.drawingHistory??{undo:[],redo:[]},
-    render:(drawing,interactive,selected)=><DrawingShape drawing={drawing} interactive={interactive} selected={selected} richContext={richContext()} mosaicContext={mosaicContext()} onError={props.onError}/>,
+    render:(drawing,interactive,selected)=><DrawingShape drawing={drawing} interactive={interactive()} selected={selected()} richContext={richContext()} mosaicContext={mosaicContext()} onError={props.onError}/>,
     get mosaic(){return props.background?{blockSize:()=>mosaicBlockSize(props.background?.scaleFactor),prepare:()=>getMosaicPreview(props.sceneId,props.background!,mosaicBlockSize(props.background?.scaleFactor),mosaicSource())}:undefined;},
     get highlight(){return props.background?{identity:()=>highlightSourceIdentity(props.sceneId,props.background!,props.sourceRegion??props.region),prepare:()=>getHighlightPreview(props.sceneId,props.background!,props.sourceRegion??props.region)}:undefined;},
     get raster(){return props.background&&props.onRasterSnapshot&&!props.documentOnly?raster:undefined;},

@@ -1130,7 +1130,7 @@ export default function SharedDrawingEditor(props: Props) {
     const isPreview = createMemo(() => isDraft() || isEdit() || queuedDrawings().some(value => value.id === item.id) || recoveredDrawings().some(value => value.id === item.id));
     const isSelected = createMemo(() => selectedIds().includes(item.id) && !(props.blackboard && !activeExtraction(value()) && value()?.rich?.kind === 'extracted'&&selectedIds().length===1));
     const interactive = createMemo(() => (props.blackboard || activeExtraction(value()) || copyModifier() || ['select', 'eraser', 'text'].includes(tool())) && Boolean(value() && props.port.canSelect(drawing)));
-    const render = () => <>{props.port.render(drawing, interactive(), isSelected(), isPreview())}</>;
+    const render = () => <>{props.port.render(drawing, interactive, isSelected, isPreview)}</>;
     const storedBounds = createMemo(() => storedPreviewId() === item.id ? storedDraft()?.bounds : undefined);
     const stored = createMemo(() => storedIndex().has(item.id) ? props.port.renderStored?.(item.id, copyModifier() || ['select', 'eraser', 'text'].includes(tool()), isSelected(), storedBounds()) : undefined);
     return <g aria-hidden={edit()?.mode==='text'&&edit()?.drawing.id===item.id?true:undefined}><Show when={storedIndex().has(item.id)} fallback={<Show when={value()}>{_ => render()}</Show>}>

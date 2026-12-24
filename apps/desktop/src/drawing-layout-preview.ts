@@ -99,15 +99,20 @@ export class DrawingLayoutPreviewCache {
     }
   }
 }
+export class SupersededDrawingPreview extends Error {
+  constructor() { super('图层已变更，请重试'); }
+}
 export interface DrawingLayoutReadState { preview?: DrawingLayoutPreview; loading: boolean; error?: string }
 export class DrawingLayoutReader {
   private generation = 0;
+  private expired?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private visible?: DrawingLayoutPreview;
   private source = '';
   constructor(private read: (target: DrawingLayoutTarget, sourceIdentity: string) => Promise<DrawingLayoutPreview>, private publish: (value: DrawingLayoutReadState) => void) {}
   select(target?: DrawingLayoutTarget, sourceIdentity = '') {
     const generation = ++this.generation; if (this.disposed) return;
+    clearTimeout(this.expired);
     const previous = this.visible;
     const keep = target && previous && sourceIdentity === this.source
       && target.sceneId === previous.sceneId && target.regionId === previous.regionId
@@ -118,8 +123,19 @@ export class DrawingLayoutReader {
     if (!target) return;
     void Promise.resolve().then(() => this.read(cloneLayoutTarget(target), sourceIdentity)).then(preview => {
       if (!this.disposed && generation === this.generation) { this.visible = preview; this.publish({ loading: false, preview }); }
-    }, cause => { if (!this.disposed && generation === this.generation) { this.visible = undefined; this.publish({ loading: false, error: cause instanceof Error ? cause.message : String(cause) }); } });
+    }, cause => {
+      if (this.disposed || generation !== this.generation) return;
+      const reject = () => {
+        if (this.disposed || generation !== this.generation) return;
+        this.visible = undefined;
+        this.publish({loading:false, error:cause instanceof Error ? cause.message : String(cause)});
+      };
+      // Give the matching snapshot a moment to replace the obsolete read.
+      // Missing data, invalid references and decode errors still fail immediately.
+      if (cause instanceof SupersededDrawingPreview) this.expired = setTimeout(reject, 350);
+      else reject();
+    });
   }
-  imageFailed() { if (!this.disposed) { this.generation++; this.visible = undefined; this.publish({ loading: false, error: '无法读取图中对象' }); } }
-  dispose() { this.disposed = true; this.generation++; }
+  imageFailed() { if (!this.disposed) { clearTimeout(this.expired); this.generation++; this.visible = undefined; this.publish({ loading: false, error: '无法读取图中对象' }); } }
+  dispose() { clearTimeout(this.expired); this.disposed = true; this.generation++; }
 }

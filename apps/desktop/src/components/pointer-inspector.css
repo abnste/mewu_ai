@@ -9,5 +9,5 @@
 .pointer-cross-outline{stroke:#1b2638d2;stroke-width:2.5}.pointer-cross{stroke:#fff;stroke-width:1}
 .pointer-pixel-outline{stroke:#fff;stroke-width:1.5}.pointer-pixel{stroke:#348bf1;stroke-width:1}
 .pointer-coordinate-footer{padding:1px 4px;box-sizing:border-box}.pointer-coordinates,.pointer-dimensions{height:16px}.pointer-dimensions{margin-top:2px}.pointer-coordinate-footer svg{display:block;width:82px;height:16px;overflow:visible}.pointer-coordinate-footer text{font:10px Consolas,"Cascadia Mono",monospace;fill:#65748a}
-.pointer-color-notice{position:fixed;z-index:80;top:24px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:10px;pointer-events:none;user-select:none;background:var(--surface,#fff);color:var(--text,#26364d);box-shadow:0 3px 16px #18243340;font-size:13px;white-space:nowrap}
+.pointer-color-notice{position:fixed;z-index:80;display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:10px;pointer-events:none;user-select:none;background:var(--surface,#fff);color:var(--text,#26364d);box-shadow:0 3px 16px #18243340;font-size:13px;white-space:nowrap}
 .pointer-color-notice i{width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1px #8886}

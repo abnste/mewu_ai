@@ -39,7 +39,8 @@ export interface DrawingEditorPort {
   historyAvailable:(redo:boolean)=>boolean;
   historyStep?:(redo:boolean)=>DrawingStep|undefined;
   history?:()=>{undo:DrawingStep[];redo:DrawingStep[]};
-  render:(drawing:Drawing,interactive:boolean,selected:boolean,preview:boolean)=>JSX.Element;
+  /** Keep the shape owner mounted across hover, selection and movement. */
+  render:(drawing:Drawing,interactive:()=>boolean,selected:()=>boolean,preview:()=>boolean)=>JSX.Element;
   move?:(original:Drawing,start:{x:number;y:number},end:{x:number;y:number})=>Drawing;
   persistedId?:(temporaryId:string)=>string;
   rejectPointOverflow?:boolean;

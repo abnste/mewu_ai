@@ -249,4 +249,26 @@ const checks = [];
   checks.push('Revision revalidation keeps identical immutable pixels visible; native rejection, source changes and deletion clear them without accepting old authority');
 }
 
+{
+  const events=[], calls=[];
+  const mod = new SourceTextModule(transform(await raw('./drawing-layout-bridge.ts')));
+  await mod.link(name=>name.endsWith('/core') ? synthetic({isTauri:()=>true,invoke:async(_name,args)=>{
+    calls.push(args.expectedRevision);return args.expectedRevision===8 ? null : receipt(args);
+  }}) : name==='./bridge' ? synthetic({previewDrawingCommand:()=>{}}) : synthetic(preview));
+  await mod.evaluate();
+  const reader=new preview.DrawingLayoutReader(mod.namespace.getDrawingLayoutPreview,value=>events.push(value));
+  reader.select(target,'scene');await tick();
+  const original=events.at(-1).preview;
+  assert.ok(original);
+  reader.select({...target,expectedRevision:8},'scene');await tick();
+  assert.equal(events.at(-1).preview,original);assert.ok(events.at(-1).loading);
+  reader.select({...target,expectedRevision:9},'scene');await tick();
+  await new Promise(resolve=>setTimeout(resolve,400));
+  assert.deepEqual(calls,[7,8,9]);
+  assert.equal(events.at(-1).preview.expectedRevision,9);
+  assert.equal(events.some(value=>value.error),false);
+  reader.dispose();
+  checks.push('Superseded native preview waits for the next snapshot without flicker, spurious retry or skipped revision checks');
+}
+
 console.log(JSON.stringify({ passed: checks.length, checks }, null, 2));

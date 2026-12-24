@@ -37,7 +37,7 @@ export default function ImageDrawingEditor(props: Props) {
     historyAvailable: redo => Boolean((redo ? region().drawingHistory?.redo : region().drawingHistory?.undo)?.length),
     historyStep: redo => (redo ? region().drawingHistory?.redo : region().drawingHistory?.undo)?.at(-1),
     history: () => region().drawingHistory ?? { undo: [], redo: [] },
-    render: (drawing, interactive, selected) => <DrawingShape drawing={drawing} interactive={interactive} selected={selected} richContext={context()} onError={props.onError} />,
+    render: (drawing, interactive, selected) => <DrawingShape drawing={drawing} interactive={interactive()} selected={selected()} richContext={context()} onError={props.onError} />,
     copyTable: (drawing, format) => {
       const target = richPreviewTarget(context(), drawing); if (!target) throw Error('表格已更新');
       return props.onCopyTable(target, format);

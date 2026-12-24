@@ -759,7 +759,7 @@ test('real DrawingItem SVG removes optimistic undo paths synchronously, preserve
   const [visible,setVisible]=solid.createSignal(values);f.props.onHistoryPreview=value=>setVisible(value??[...values]);
   f.props.onCommand=async()=>{await first.promise;throw Error('disk unavailable');};
   const root=renderer.createElement('root'),state={drawings:visible,stored:()=>[],draft:()=>undefined,tool:()=> 'pen',selected:()=>'',storedDraft:()=>undefined};
-  const port={canSelect:()=>true,render:(drawing,interactive,selected)=>renderer.createComponent(shapeJsx.DrawingShape,{drawing,interactive,selected})};
+  const port={canSelect:()=>true,render:(drawing,interactive,selected)=>renderer.createComponent(shapeJsx.DrawingShape,{drawing,get interactive(){return interactive();},get selected(){return selected();}})};
   const dispose=renderer.render(()=>['svg-first','svg-second','svg-third'].map(id=>itemJsx.fixture({id,port},state)),root);
   try{
     const original=descendants(root,'path');assert.equal(original.length,3);
@@ -775,7 +775,7 @@ test('real DrawingItem SVG renders a new stroke before the preceding Undo is ack
   const [visible,setVisible]=solid.createSignal(values);f.props.onHistoryPreview=value=>setVisible(value??[...values]);
   f.props.onCommand=async command=>{if(command.type==='undo_drawing')await first.promise;await baseSave(command);};
   const root=renderer.createElement('root'),state={drawings:visible,stored:()=>[],draft:()=>undefined,tool:()=> 'pen',selected:()=>'',storedDraft:()=>undefined};
-  const port={canSelect:()=>true,render:(drawing,interactive,selected)=>renderer.createComponent(shapeJsx.DrawingShape,{drawing,interactive,selected})};
+  const port={canSelect:()=>true,render:(drawing,interactive,selected)=>renderer.createComponent(shapeJsx.DrawingShape,{drawing,get interactive(){return interactive();},get selected(){return selected();}})};
   const dispose=renderer.render(()=>renderer.createComponent(solid.For,{get each(){return visible().map(value=>value.id);},children:id=>itemJsx.fixture({id,port},state)}),root);
   try{
     const keep=descendants(root,'path')[0],keepObject=descendants(root,'g').find(node=>node.props['data-drawing-id']==='svg-keep');void f.history(false);assert.equal(descendants(root,'path').length,1);assert.equal(descendants(root,'path')[0],keep);
@@ -1001,11 +1001,11 @@ test('editing a stored video text paints the live draft rather than its old nati
   const [text,setText]=solid.createSignal('new text');let rasterCalls=0;
   const root=renderer.createElement('root'),draw={id:'stored',kind:'text',color:'#242832',fontSize:28,strokeWidth:1,points:[{x:10,y:20}],get text(){return text();}};
   const render=videoPreviewJsx.fixture({renderStored:()=>{rasterCalls++;return renderer.createElement('image');}},()=>({primitive:{kind:'text'}}));
-  const dispose=renderer.render(()=>render(draw,true,false,true),root);
+  const dispose=renderer.render(()=>render(draw,()=>true,()=>false,()=>true),root);
   assert.equal(rasterCalls,0);assert.equal(descendants(root,'image').length,0);assert.equal(descendants(root,'text').length,1);
   const textContent=node=>node.text??node.children.map(textContent).join('');
   setText('实时文字');assert.equal(textContent(descendants(root,'text')[0]),'实时文字');
-  dispose();render(draw,true,false,false);assert.equal(rasterCalls,1);
+  dispose();render(draw,()=>true,()=>false,()=>false);assert.equal(rasterCalls,1);
 });
 
 test('actual number SVG switches its glyph contrast live when the circle fill changes',()=>{
@@ -1141,6 +1141,25 @@ test('moving one of many stored rasters never rerenders unrelated annotations',(
   assert.equal(counts.get('stored-0'),21);for(const value of values.slice(1))assert.equal(counts.get(value.id),1);assert.equal(descendants(root,'native-raster').length,128);dispose();
 });
 
+
+test('dragging a fresh cut keeps the same image owner and exposes a movable selected layer',()=>{
+  const cut={id:'cut',kind:'rich',rich:{kind:'extracted'},points:[{x:10,y:10},{x:60,y:30}]};
+  const [selected,setSelected]=solid.createSignal(''),[draft,setDraft]=solid.createSignal();
+  const state={drawings:()=>[cut],draft,selected,stored:()=>[],storedDraft:()=>undefined,tool:()=> 'extract'};
+  const root=renderer.createElement('root');let renders=0,flags;
+  const port={canSelect:()=>true,render:(_drawing,hit,chosen,preview)=>{
+    renders++;flags=()=>[hit(),chosen(),preview()];return renderer.createElement('image');
+  }};
+  const dispose=renderer.render(()=>itemJsx.fixture({id:'cut',port},state),root);
+  try{
+    const node=descendants(root,'image')[0];assert.ok(node);
+    assert.deepEqual(flags(),[false,false,false]);setSelected('cut');
+    assert.deepEqual(flags(),[true,true,false]);
+    setDraft({...cut,points:[{x:70,y:10},{x:120,y:30}]});
+    assert.deepEqual(flags(),[true,true,true]);setDraft(undefined);setSelected('');
+    assert.equal(descendants(root,'image')[0],node);assert.equal(renders,1);
+  }finally{dispose();}
+});
 
 test('actual rich-image JSX retains one loaded SVG image across drawing revisions, but clears rejected previews',async()=>{
   const layout=await pure('./drawing-layout-preview.ts'),jobs=[];

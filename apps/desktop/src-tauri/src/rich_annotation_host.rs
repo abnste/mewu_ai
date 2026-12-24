@@ -189,6 +189,13 @@ pub struct Preview {
     pub data_url: String,
 }
 fn read_target(app: &AppHandle, owner: &str, target: &LayoutTarget) -> Result<RichLayout, String> {
+    read_current_layout(app, owner, target)?.ok_or_else(|| "图层已变更，请重试".into())
+}
+
+// A later edit may already be committed while the WebView is displaying the
+// preceding snapshot. Never read bytes for that revision. Only the preview
+// channel can distinguish a superseded request from a real validation error.
+fn read_current_layout(app: &AppHandle, owner: &str, target: &LayoutTarget) -> Result<Option<RichLayout>, String> {
     if owner != "space" {
         return Err("此窗口不能读取截图图层".into());
     }
@@ -212,6 +219,9 @@ fn read_target(app: &AppHandle, owner: &str, target: &LayoutTarget) -> Result<Ri
         if target.source_asset_id.is_some() { return Err("图层归属无效".into()); }
         scene.regions.iter().find(|r| r.id == target.region_id).ok_or("选区不存在")?
     };
+    if region.drawing_revision > target.expected_revision {
+        return Ok(None);
+    }
     if region.drawing_revision != target.expected_revision {
         return Err("图层已变更，请重试".into());
     }
@@ -226,6 +236,7 @@ fn read_target(app: &AppHandle, owner: &str, target: &LayoutTarget) -> Result<Ri
     engine
         .store
         .rich_layout(&target.reference)
+        .map(Some)
         .map_err(|e| e.to_string())
 }
 
@@ -240,7 +251,7 @@ pub async fn get_drawing_layout_preview(
     reference: RichDrawingRef,
     image_item_id: Option<String>,
     source_asset_id: Option<String>,
-) -> Result<Preview, String> {
+) -> Result<Option<Preview>, String> {
     let request = REQUESTS.try_acquire().map_err(|_| "图层正在处理")?;
     let worker = WORKERS.acquire().await.map_err(|_| "图层处理不可用")?;
     let target = LayoutTarget {
@@ -255,13 +266,17 @@ pub async fn get_drawing_layout_preview(
     let owner = window.label().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let (_request, _worker) = (request, worker);
-        let layout = read_target(&app, &owner, &target)?;
+        let Some(layout) = read_current_layout(&app, &owner, &target)? else {
+            return Ok(None);
+        };
         decode(&layout)?;
-        read_target(&app, &owner, &target)?;
-        Ok(Preview {
+        if read_current_layout(&app, &owner, &target)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Preview {
             target,
             data_url: format!("data:image/png;base64,{}", STANDARD.encode(layout.png())),
-        })
+        }))
     })
     .await
     .map_err(|_| "图层读取中断")?
