@@ -48,6 +48,16 @@ impl Store {
             {
                 return Err(CoreError::DrawingConflict);
             }
+            // Only the current native board may create a repair for its own bitmap.
+            // A later removal hides the patch without invalidating undo history.
+            if let Some(anchor) = layouts[0].reference().board_anchor.as_ref() {
+                if target.blackboard_link.is_none() || !target.items.iter().any(|item|
+                    item.id == anchor.item_id && item.asset.id == anchor.asset_id
+                        && item.asset.kind == AssetKind::Image)
+                {
+                    return Err(CoreError::DrawingConflict);
+                }
+            }
             let background = target
                 .background
                 .as_ref()

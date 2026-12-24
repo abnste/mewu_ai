@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 // Native owns the immutable descriptor and PNG validation.
-import type { Asset, Drawing, Region, RichDrawingRef } from './contracts';
+import type { Asset, Drawing, Region, RichDrawingRef, SpaceItem } from './contracts';
+
+const anchorUnit = 1_000_000;
+/** Render in the bitmap's own viewBox. The immutable layout still belongs to
+ * the original region so moving/zooming never changes its preview identity. */
+export function boardRepairRegion(region: Region, item: SpaceItem, visible = region.drawings): Region | undefined {
+  if (item.asset.kind !== 'image') return;
+  const drawings = (visible ?? []).flatMap(drawing => {
+    const a = drawing.rich?.boardAnchor;
+    if (!a || a.itemId !== item.id || a.assetId !== item.asset.id) return [];
+    return [{...drawing, points: [{x:a.x, y:a.y}, {x:a.x+a.width, y:a.y+a.height}]}];
+  });
+  if (drawings.length) return { id:region.id, x:0, y:0, width:anchorUnit, height:anchorUnit, drawings };
+}
 
 export interface DrawingLayoutTarget { sceneId: string; regionId: string; drawingId: string; expectedRevision: number; reference: RichDrawingRef; imageItemId?: string; sourceAssetId?: string }
 export interface DrawingLayoutPreview extends DrawingLayoutTarget { dataUrl: string }
@@ -25,7 +38,15 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 export function validRichReference(value: unknown): value is RichDrawingRef {
-  if (!record(value) || !exactKeys(value, ['layoutId', 'layoutSha256', 'rasterSha256', 'kind', 'width', 'height', ...(Object.hasOwn(value,'parentId')?['parentId']:[])])) return false;
+  if (!record(value) || !exactKeys(value, ['layoutId', 'layoutSha256', 'rasterSha256', 'kind', 'width', 'height', ...(Object.hasOwn(value,'parentId')?['parentId']:[]), ...(Object.hasOwn(value,'boardAnchor')?['boardAnchor']:[])])) return false;
+  if (Object.hasOwn(value,'boardAnchor')) {
+    const a = value.boardAnchor;
+    if (value.kind !== 'repair' || Object.hasOwn(value,'parentId') || !record(a)
+      || !exactKeys(a, ['itemId','assetId','x','y','width','height'])
+      || typeof a.itemId !== 'string' || !uuid.test(a.itemId) || typeof a.assetId !== 'string' || !uuid.test(a.assetId)
+      || ![a.x,a.y,a.width,a.height].every(n => Number.isSafeInteger(n) && Number(n) >= 0)
+      || !a.width || !a.height || Number(a.x)+Number(a.width)>anchorUnit || Number(a.y)+Number(a.height)>anchorUnit) return false;
+  }
   if(Object.hasOwn(value,'parentId')&&(value.kind!=='repair'||typeof value.parentId!=='string'||!uuid.test(value.parentId)))return false;
   return typeof value.layoutId === 'string' && uuid.test(value.layoutId) && typeof value.layoutSha256 === 'string' && hash.test(value.layoutSha256)
     && typeof value.rasterSha256 === 'string' && hash.test(value.rasterSha256) && ['table', 'formula', 'repair', 'extracted'].includes(String(value.kind))
@@ -38,7 +59,11 @@ export function validLayoutTarget(value: unknown): value is DrawingLayoutTarget 
     && (!Object.hasOwn(value,'imageItemId') || value.imageItemId === value.regionId && typeof value.sourceAssetId === 'string' && uuid.test(value.sourceAssetId))
     && Number.isSafeInteger(value.expectedRevision) && Number(value.expectedRevision) >= 0 && validRichReference(value.reference);
 }
-const referenceKey = (value: RichDrawingRef) => [value.layoutId, value.layoutSha256, value.rasterSha256, value.kind, value.width, value.height,value.parentId??null];
+const referenceKey = (value: RichDrawingRef) => {
+  const a = value.boardAnchor;
+  return [value.layoutId, value.layoutSha256, value.rasterSha256, value.kind, value.width, value.height,value.parentId??null,
+    ...(a ? [a.itemId,a.assetId,a.x,a.y,a.width,a.height] : [])];
+};
 export const sameRichReference = (left: RichDrawingRef, right: RichDrawingRef) => JSON.stringify(referenceKey(left)) === JSON.stringify(referenceKey(right));
 export function layoutRequestKey(target: DrawingLayoutTarget, sourceIdentity: string): string {
   return JSON.stringify([sourceIdentity, target.sceneId, target.regionId, target.drawingId, target.expectedRevision, referenceKey(target.reference), ...(target.imageItemId ? [target.imageItemId,target.sourceAssetId] : [])]);

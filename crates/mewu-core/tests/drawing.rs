@@ -264,7 +264,7 @@ fn batch_remove_extracted_parent_keeps_root_repair_and_atomically_removes_attach
     let file = TestDb::new(); let mut store = Store::open(&file.0).unwrap(); let scope = prepare(&mut store);
     let background = store.scene(&scope.0).unwrap().background.clone().unwrap();
     let png = vec![137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,154,55,219,0,0,0,0,73,69,78,68,174,66,96,130];
-    let layout = |role, source: &VisualSourceFence, parent_id| VerifiedRichLayout::new(Uuid::new_v4().to_string(), RichContent::Raster { version: 1, role, source_sha256: source.visual_sha256.clone(), parent_id },
+    let layout = |role, source: &VisualSourceFence, parent_id| VerifiedRichLayout::new(Uuid::new_v4().to_string(), RichContent::Raster { version: 1, role, source_sha256: source.visual_sha256.clone(), parent_id, board_anchor: None },
         RichRendererIdentity { id: "mewu.local-raster-edit".into(), version: "1".into(), font_sha256: "a".repeat(64), style_version: 1 }, 1, 1, png.clone()).unwrap();
     let drawing = |layout: &VerifiedRichLayout| Drawing { id: Uuid::new_v4().to_string(), kind: DrawingKind::Rich, color: RICH_DRAWING_COLOR.into(), stroke_width: RICH_DRAWING_STROKE_WIDTH,
         points: vec![DrawingPoint { x: 30., y: 40. }, DrawingPoint { x: 31., y: 41. }], text: None, font_size: None, text_style: None, origin: None, rich: Some(layout.reference().clone()) , text_runs: None, };

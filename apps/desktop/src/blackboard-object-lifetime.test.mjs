@@ -47,6 +47,7 @@ export default function Board(props){
  function Shared(props){
   const [tool,setTool]=createSignal('select');props.control.tool=setTool;
   const identity=()=>props.port.draftKey();
+  const visibleDrawings=()=>props.port.drawings();
   ${declaration(editor,editorNodes,'objectLayerIdentity',true)}
   ${declaration(editor,editorNodes,'ObjectLayer',true)}
   return <main>${editor.slice(objectSlot.start,objectSlot.end)}</main>;
@@ -101,7 +102,7 @@ async function fixture({defer=false,fail=false}={}){
  const [scene,setScene]=solid.createSignal(initial);
  const trash={begin:()=>trashCalls.push('begin'),move:()=>trashCalls.push('move'),finish:()=>{trashCalls.push('finish');return control.remove??false;},cancel:()=>trashCalls.push('cancel')};
  const props={get scene(){return scene();},get blackboard(){return scene().kind==='blackboard';},blackboardEnabled:true,refs:[],flushes,wheels,control,trash,
-  port:{draftKey:()=>JSON.stringify([scene().id,scene().background.id]),sourceIdentity:()=>scene().background.id},
+  port:{draftKey:()=>JSON.stringify([scene().id,scene().background.id]),sourceIdentity:()=>scene().background.id,drawings:()=>scene().regions[0]?.drawings??[]},
   onError:error=>errors.push(error),onReference(){},onRemoveItem:id=>{setScene(previous=>({...previous,items:previous.items.filter(item=>item.id!==id)}));},
   onUpdateItem:async item=>{updates.push(item);if(defer)await new Promise(resolve=>{resolveWrite=resolve;});if(fail)throw Error('synthetic persistence failed');setScene(previous=>({...previous,items:previous.items.map(saved=>saved.id===item.id?structuredClone(item):saved)}));},
  };

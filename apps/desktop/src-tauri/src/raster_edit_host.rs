@@ -54,7 +54,15 @@ pub struct Receipt {
     selected_id: Option<String>,
 }
 
-fn read_target(app: &AppHandle, target: &Target) -> Result<(VisualSourceFence, u64, Option<crate::optional_capabilities::Grant>), String> {
+#[derive(PartialEq)]
+struct RasterSource {
+    fence: VisualSourceFence,
+    epoch: u64,
+    grant: Option<crate::optional_capabilities::Grant>,
+    images: Vec<mewu_core::SpaceItem>,
+}
+
+fn read_target(app: &AppHandle, target: &Target) -> Result<RasterSource, String> {
     let host = app.state::<crate::Host>();
     let _plugins = host.plugins.lock().map_err(|_| "插件状态不可用")?;
     let engine = host.lock()?;
@@ -83,25 +91,30 @@ fn read_target(app: &AppHandle, target: &Target) -> Result<(VisualSourceFence, u
     {
         return Err("选区或图层已更改".into());
     }
-    Ok((
-        mewu_core::visual_source_fence(&target.background, &target.region)
+    Ok(RasterSource {
+        fence: mewu_core::visual_source_fence(&target.background, &target.region)
             .map_err(|e| e.to_string())?,
-        host.revision.load(Ordering::Acquire),
-        crate::optional_capabilities::scene_authoring(&engine, &target.scene_id)?,
-    ))
+        epoch: host.revision.load(Ordering::Acquire),
+        grant: crate::optional_capabilities::scene_authoring(&engine, &target.scene_id)?,
+        images: if scene.blackboard_link.is_some() {
+            scene.items.iter().filter(|item| item.asset.kind == mewu_core::AssetKind::Image)
+                .cloned().collect()
+        } else { vec![] },
+    })
 }
 pub(crate) fn layout(
     pixels: RgbaImage,
     role: RasterRole,
     source: &VisualSourceFence,
 ) -> Result<VerifiedRichLayout, String> {
-    layout_with_parent(pixels, role, source, None)
+    layout_with_parent(pixels, role, source, None, None)
 }
-fn layout_with_parent(
+pub(crate) fn layout_with_parent(
     pixels: RgbaImage,
     role: RasterRole,
     source: &VisualSourceFence,
     parent_id: Option<String>,
+    board_anchor: Option<mewu_core::BoardImageAnchor>,
 ) -> Result<VerifiedRichLayout, String> {
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
@@ -119,6 +132,7 @@ fn layout_with_parent(
             role,
             source_sha256: source.visual_sha256.clone(),
             parent_id,
+            board_anchor,
         },
         RichRendererIdentity {
             id: "mewu.local-raster-edit".into(),
@@ -184,7 +198,7 @@ pub async fn apply_raster_edit(
     let jobs = JOBS.get_or_init(|| Arc::new(crate::capture_delay_work::CaptureJobs::default()));
     let work = jobs.begin()?.ok_or("修补正在处理")?;
     let _cancel_invoke = work.cancel_on_drop();
-    let (expected, epoch, authoring_grant) = read_target(&app, &target)?;
+    let source = read_target(&app, &target)?;
     let request = REQUESTS.try_acquire().map_err(|_| "修补正在处理")?;
     let worker = WORKERS.acquire().await.map_err(|_| "修补处理不可用")?;
     let started = Instant::now();
@@ -195,7 +209,7 @@ pub async fn apply_raster_edit(
             if started.elapsed() > Duration::from_secs(30) {
                 return Err("修补超时，请缩小范围".into());
             }
-            if read_target(&app, &target)? != (expected.clone(), epoch, authoring_grant.clone()) {
+            if read_target(&app, &target)? != source {
                 return Err("空间状态已更改，请重试".into());
             }
             Ok(())
@@ -207,8 +221,18 @@ pub async fn apply_raster_edit(
                 || d.rich.as_ref().is_some_and(|r| r.kind.is_raster_edit())
         });
         let root = app.state::<crate::Host>().assets.clone();
-        let (image, mapping) =
-            crate::assets::crop_from_parts_with_mapping(&target.background, &raster_source, &root)?;
+        let expected = &source.fence;
+        let (image, mapping) = if source.images.is_empty() {
+            crate::assets::crop_from_parts_with_mapping(&target.background, &raster_source, &root)?
+        } else {
+            let board = crate::blackboard::preview_with_images(
+                &root, &target.background, &raster_source, &source.images, &work,
+            )?;
+            let bounds = mewu_core::VisualPixelRect {
+                x: 0, y: 0, width: board.width(), height: board.height(),
+            };
+            (board, bounds)
+        };
         if image.width() > 16384
             || image.height() > 16384
             || u64::from(image.width()) * u64::from(image.height()) > 32 * 1024 * 1024
@@ -303,14 +327,18 @@ pub async fn apply_raster_edit(
                     && d.points[1].y >= y + f64::from(area.height)
             })
             .map(|d| d.id.clone());
+        let anchor = if parent_id.is_none() && !source.images.is_empty() {
+            crate::blackboard::repair_anchor(&raster_source, &source.images, area)?
+        } else { None };
         let mut layouts = vec![layout_with_parent(
             pixels,
             RasterRole::Repair,
-            &expected,
+            expected,
             parent_id,
+            anchor,
         )?];
         if let Some(pixels) = lifted {
-            layouts.push(layout(pixels, RasterRole::Extracted, &expected)?);
+            layouts.push(layout(pixels, RasterRole::Extracted, expected)?);
         }
         let drawings: Vec<_> = layouts.iter().map(|r| drawing(r, x, y)).collect();
         let selected_id = if drawings.len() == 2 {
@@ -323,9 +351,9 @@ pub async fn apply_raster_edit(
         let _plugins = host.plugins.lock().map_err(|_| "插件状态不可用")?;
         let mut engine = host.lock()?;
         host.exit.ensure_running()?;
-        crate::optional_capabilities::scene_authoring_current(&engine, &target.scene_id, &authoring_grant)?;
+        crate::optional_capabilities::scene_authoring_current(&engine, &target.scene_id, &source.grant)?;
         work.check().map_err(|_| "修补已取消".to_string())?;
-        if host.revision.load(Ordering::Acquire) != epoch {
+        if host.revision.load(Ordering::Acquire) != source.epoch {
             return Err("空间状态已更改，请重试".into());
         }
         if host.capturing.load(Ordering::Acquire) {
@@ -337,6 +365,8 @@ pub async fn apply_raster_edit(
             s.id == target.scene_id
                 && s.background.as_ref() == Some(&target.background)
                 && s.regions.iter().any(|r| r == &target.region)
+                && (s.blackboard_link.is_none() || s.items.iter()
+                    .filter(|item| item.asset.kind == mewu_core::AssetKind::Image).eq(source.images.iter()))
         }) {
             return Err("选区或图层已更改".into());
         }
@@ -345,7 +375,7 @@ pub async fn apply_raster_edit(
             .append_raster_edit(
                 &target.scene_id,
                 &target.region.id,
-                &expected,
+                expected,
                 drawings,
                 layouts,
             )

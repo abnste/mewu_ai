@@ -11,7 +11,8 @@ import {isBlackboardText} from '../blackboard-objects';
 import {resizeBoardObject,type ResizeCorner} from '../blackboard-text';
 import {moveImageObject,zoomImageObject} from '../image-object-geometry';
 import BlackboardText from './BlackboardText';
-import type { ImageExportVariant, SpaceItem } from '../contracts';
+import type { Asset, Drawing, ImageExportVariant, Region, SpaceItem } from '../contracts';
+import { boardRepairRegion } from '../drawing-layout-preview';
 import { assetUrl } from '../bridge';
 import './video.css';
 import TextArtifact from './TextArtifact';
@@ -43,6 +44,7 @@ interface Props {
   sceneId?: string; onEditImage?: () => void; imageEditing?: boolean;
   blackboard?:boolean;interactive?:boolean;hovered?:boolean;trash?:ObjectTrashPort;onRegisterFlush?:RegisterDrawingFlush;
   boardSceneId?:string;onError?:(message:string)=>void;
+  boardBackground?: Asset; boardRegion?: Region; boardDrawings?: () => Drawing[];
   onRegisterWheel?:(wheel:(event:WheelEvent)=>void)=>()=>void;
 }
 
@@ -95,6 +97,7 @@ export default function ArtifactCard(props: Props) {
   const isDocument = () => props.item.asset.kind === 'html' || props.item.asset.kind === 'svg';
   const isVideo = () => props.item.asset.kind === 'video';
   const isImage = () => props.item.asset.kind === 'image';
+  const repairs = createMemo(() => props.boardRegion && boardRepairRegion(props.boardRegion, props.item, props.boardDrawings?.()));
   const isRasterMedia = () => isImage() || isVideo();
   const documentIdentity=createMemo(()=>props.item.asset.id);
   const [documentBox,setDocumentBox]=createSignal<DocumentBounds>();
@@ -277,6 +280,9 @@ export default function ArtifactCard(props: Props) {
         <Show when={!failed()} fallback={<span class="inline-error">{t("无法打开图片")}</span>}>
           <img src={assetUrl(props.item.asset)} alt={props.item.asset.name} draggable={false} onError={() => setFailed(true)} />
           <Show when={props.item.imageAnnotations&&props.sceneId&&!props.imageEditing}><div class="image-annotations-layer"><DrawingLayer region={imageAnnotationRegion(props.item)} sceneId={props.sceneId} background={props.item.asset} imageItemId={props.item.id} /></div></Show>
+          <Show when={repairs()}>{region => <div class="image-annotations-layer">
+            <DrawingLayer region={region()} sourceRegion={props.boardRegion} sceneId={props.boardSceneId} background={props.boardBackground} itemRepairs />
+          </div>}</Show>
         </Show>
       </Show>
       <Show when={props.item.asset.kind === 'video'}>

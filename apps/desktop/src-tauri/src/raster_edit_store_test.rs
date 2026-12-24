@@ -265,6 +265,7 @@ fn attached_repair_follows_parent_move_scale_delete_history_and_reopen() {
         RasterRole::Repair,
         &fence,
         Some(parent.id.clone()),
+        None,
     )
     .unwrap();
     let patch = drawing(&layout, 24., 24.);

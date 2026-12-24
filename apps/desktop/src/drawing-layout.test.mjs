@@ -27,6 +27,25 @@ const region = { id: id(2), x: 10, y: 10, width: 300, height: 200, drawingRevisi
 const asset = { id: id(20), name: 'synthetic.png', kind: 'image', path: 'assets/synthetic.png', width: 500, height: 400 };
 const checks = [];
 {
+  const item = {id:id(33), asset};
+  const boardAnchor = {itemId:item.id, assetId:asset.id, x:100000, y:200000, width:400000, height:300000};
+  const repair = {...drawing, rich:{...reference, kind:'repair', boardAnchor}};
+  const board = {...region, drawings:[repair]};
+  const projected = preview.boardRepairRegion(board,item);
+  assert.deepEqual(projected.drawings[0].points,[{x:100000,y:200000},{x:500000,y:500000}]);
+  assert.equal(preview.boardRepairRegion(board,{...item,id:id(34)}),undefined);
+  assert.equal(preview.boardRepairRegion(board,{...item,asset:{...asset,id:id(35)}}),undefined);
+  assert.equal(preview.boardRepairRegion(board,item,[]),undefined);
+  const t = preview.richPreviewTarget({sceneId:id(1),background:asset,region:board},projected.drawings[0]);
+  assert.equal(preview.validLayoutTarget(t),true);
+  for (const bad of [{parentId:id(41)}, {kind:'extracted'}, {boardAnchor:{...boardAnchor,width:0}},
+    {boardAnchor:{...boardAnchor, y:800000}}, {boardAnchor:{...boardAnchor, assetId:'bad'}}]) {
+    assert.equal(preview.validRichReference({...repair.rich,...bad}),false);
+  }
+  assert.equal(preview.sameRichReference(repair.rich, {...repair.rich,boardAnchor:{...boardAnchor,x:0}}),false);
+  checks.push('Board repairs render only inside their source image and follow committed or optimistic history');
+}
+{
   const published = [], reads = [], gate = deferred();
   const reader = new preview.DrawingLayoutReader(value => { reads.push(value); return gate.promise; }, value => published.push(value));
   const context = { sceneId: id(1), background: asset, region: { ...region, drawings: [], drawingRevision: 8 } };

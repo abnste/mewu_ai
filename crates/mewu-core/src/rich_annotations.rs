@@ -62,6 +62,8 @@ pub enum RichContent {
         source_sha256: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board_anchor: Option<BoardImageAnchor>,
     },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +96,28 @@ pub struct RichRendererIdentity {
     pub font_sha256: String,
     pub style_version: u32,
 }
+/// Item-local bounds in millionths of the contained bitmap. Integer units keep
+/// the signed layout identity stable across Rust, JS and SQLite round trips.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BoardImageAnchor {
+    pub item_id: String,
+    pub asset_id: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+impl BoardImageAnchor {
+    pub const UNIT: u32 = 1_000_000;
+    fn valid(&self) -> bool {
+        uuid::Uuid::parse_str(&self.item_id).is_ok()
+            && uuid::Uuid::parse_str(&self.asset_id).is_ok()
+            && self.width > 0 && self.height > 0
+            && self.x.saturating_add(self.width) <= Self::UNIT
+            && self.y.saturating_add(self.height) <= Self::UNIT
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RichDrawingRef {
@@ -105,6 +129,8 @@ pub struct RichDrawingRef {
     pub height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_anchor: Option<BoardImageAnchor>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -212,6 +238,10 @@ fn validate_descriptor(value: &Descriptor) -> Result<()> {
             RichContent::Raster { parent_id, .. } => parent_id.clone(),
             _ => None,
         },
+        board_anchor: match &value.content {
+            RichContent::Raster { board_anchor, .. } => board_anchor.clone(),
+            _ => None,
+        },
     })?;
     if value.version != 1
         || value.renderer.style_version == 0
@@ -295,6 +325,8 @@ pub(crate) fn validate_ref_shape(value: &RichDrawingRef) -> Result<()> {
         || value.width > 6000
         || value.height > 6000
         || u64::from(value.width) * u64::from(value.height) > MAX_RICH_PIXELS
+        || value.board_anchor.as_ref().is_some_and(|anchor|
+            value.kind != RichKind::Repair || value.parent_id.is_some() || !anchor.valid())
         || value
             .parent_id
             .as_ref()
@@ -317,6 +349,10 @@ fn descriptor_reference(value: &Descriptor) -> Result<RichDrawingRef> {
         height: value.height,
         parent_id: match &value.content {
             RichContent::Raster { parent_id, .. } => parent_id.clone(),
+            _ => None,
+        },
+        board_anchor: match &value.content {
+            RichContent::Raster { board_anchor, .. } => board_anchor.clone(),
             _ => None,
         },
     })

@@ -198,7 +198,8 @@ where
     for drawing in region
         .drawings
         .iter()
-        .filter(|d| d.rich.as_ref().is_some_and(|r| r.kind.is_raster_edit()))
+        // Item-bound repairs are composed into their board image, never the screen.
+        .filter(|d| d.rich.as_ref().is_some_and(|r| r.kind.is_raster_edit() && r.board_anchor.is_none()))
     {
         let reference = drawing.rich.as_ref().ok_or("修补图层引用缺失")?;
         let raster = load(reference)?;

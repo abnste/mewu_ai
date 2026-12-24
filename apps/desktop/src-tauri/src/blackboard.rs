@@ -256,11 +256,8 @@ fn prepare_preview(
         .as_ref()
         .map(|saved| crate::image_host::SourceLease::open(&saved.overlay, root))
         .transpose()?;
-    let pixels = if scene
-        .items
-        .iter()
-        .any(|item| item.asset.kind == AssetKind::Image)
-    {
+    let pixels = if scene.items.iter().any(|item| item.asset.kind == AssetKind::Image)
+        || region.drawings.iter().any(|d| d.rich.as_ref().is_some_and(|r| r.board_anchor.is_some())) {
         preview_with_images(root, background, region, &scene.items, work)?
     } else {
         crate::assets::crop_from_parts(background, region, root)?
@@ -306,7 +303,48 @@ fn prepare_preview(
 
 /// Board images sit below editable ink, matching SharedDrawingEditor's layers.
 /// Reuse the trusted raster compositor; never read an isolated iframe's document.
-fn preview_with_images(
+fn image_bounds(item: &mewu_core::SpaceItem, bw: f64, bh: f64) -> Result<[f64; 4], String> {
+    let iw = item.asset.width.filter(|v| *v > 0).ok_or("素材图片尺寸无效")?;
+    let ih = item.asset.height.filter(|v| *v > 0).ok_or("素材图片尺寸无效")?;
+    let ratio = f64::from(iw) / f64::from(ih);
+    let w = (item.width * bw).min(item.height * bh * ratio);
+    let h = w / ratio;
+    let (x, y) = (item.x * bw, item.y * bh);
+    if [x, y, w, h].iter().any(|value| !value.is_finite()) || w <= 0. || h <= 0. {
+        return Err("素材图片坐标无效".into());
+    }
+    Ok([x, y, w, h])
+}
+
+/// Only attach a patch entirely inside one visible bitmap. A drag straddling
+/// multiple surfaces is a board edit and must not follow just one of them.
+pub(crate) fn repair_anchor(
+    region: &mewu_core::Region,
+    items: &[mewu_core::SpaceItem],
+    area: crate::raster_edit_algorithm::Area,
+) -> Result<Option<mewu_core::BoardImageAnchor>, String> {
+    let (l, t) = (f64::from(area.x), f64::from(area.y));
+    let (r, b) = (l + f64::from(area.width), t + f64::from(area.height));
+    if region.drawings.iter().any(|d| d.rich.as_ref().is_some_and(|v|
+        v.kind.is_raster_edit() && v.board_anchor.is_none())
+        && d.points[0].x < r && d.points[1].x > l && d.points[0].y < b && d.points[1].y > t) {
+        return Ok(None);
+    }
+    let unit = |v: f64| (v * f64::from(mewu_core::BoardImageAnchor::UNIT)).round() as u32;
+    for item in items.iter().rev().filter(|i| i.asset.kind == AssetKind::Image) {
+        let [x, y, w, h] = image_bounds(item, region.width, region.height)?;
+        if x >= r || y >= b || x + w <= l || y + h <= t { continue; }
+        if l < x || t < y || r > x + w || b > y + h { break; }
+        let (left, top) = (unit((l - x) / w), unit((t - y) / h));
+        return Ok(Some(mewu_core::BoardImageAnchor {
+            item_id: item.id.clone(), asset_id: item.asset.id.clone(),
+            x: left, y: top, width: unit((r - x) / w) - left, height: unit((b - y) / h) - top,
+        }));
+    }
+    Ok(None)
+}
+
+pub(crate) fn preview_with_images(
     root: &Path,
     background: &Asset,
     region: &mewu_core::Region,
@@ -335,24 +373,7 @@ fn preview_with_images(
         .filter(|item| item.asset.kind == AssetKind::Image)
     {
         work.check()?;
-        let iw = item
-            .asset
-            .width
-            .filter(|value| *value > 0)
-            .ok_or("素材图片尺寸无效")?;
-        let ih = item
-            .asset
-            .height
-            .filter(|value| *value > 0)
-            .ok_or("素材图片尺寸无效")?;
-        let ratio = f64::from(iw) / f64::from(ih);
-        // ArtifactCard anchors contain-sized raster media at the item's top left.
-        let w = (item.width * bw).min(item.height * bh * ratio);
-        let h = w / ratio;
-        let (x, y) = (item.x * bw, item.y * bh);
-        if [x, y, w, h].iter().any(|value| !value.is_finite()) || w <= 0. || h <= 0. {
-            return Err("素材图片坐标无效".into());
-        }
+        let [x, y, w, h] = image_bounds(item, bw, bh)?;
         if x >= bw || y >= bh || x + w <= 0. || y + h <= 0. {
             continue;
         }
@@ -361,6 +382,17 @@ fn preview_with_images(
         let raster = crate::assets::compose_image_item(item, raster, root)?;
         work.check()?;
         crate::raster_compositor::paint_raster(&mut base, &raster, x, y, w, h)?;
+        for reference in region.drawings.iter().filter_map(|d| d.rich.as_ref()) {
+            let Some(a) = &reference.board_anchor else { continue };
+            if a.item_id != item.id || a.asset_id != item.asset.id { continue; }
+            work.check()?;
+            let patch = crate::rich_annotation_host::load_raster(root, reference)?;
+            let unit = f64::from(mewu_core::BoardImageAnchor::UNIT);
+            crate::raster_compositor::paint_raster(
+                &mut base, &patch, x + w * f64::from(a.x) / unit, y + h * f64::from(a.y) / unit,
+                w * f64::from(a.width) / unit, h * f64::from(a.height) / unit,
+            )?;
+        }
         lease.verify()?;
         leases.push(lease);
     }
@@ -495,6 +527,83 @@ mod tests {
             video_edit: None,
             video_annotations: None, image_annotations: None,
         }
+    }
+
+    #[test]
+    fn imported_image_extraction_tracks_its_item_across_move_zoom_undo_reopen_and_removal() {
+        use crate::raster_edit_algorithm::{extract_content, rectangle_patch, Area};
+        use crate::raster_edit_host::{drawing, layout, layout_with_parent};
+        use mewu_core::{SceneCommand, Store};
+        let dir = std::env::temp_dir().join(format!("mewu-board-repair-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("assets");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = dir.join("spaces.db");
+        let jobs = Arc::new(capture_delay_work::CaptureJobs::default());
+        let work = jobs.begin().unwrap().unwrap();
+        let (bg, _bg_file) = prepare(&root, 200, 150, &work).unwrap();
+        let (image, file) = prepare(&root, 72, 48, &work).unwrap();
+        let white = Rgba([250, 250, 250, 255]);
+        let ink = Rgba([10, 20, 30, 255]);
+        let grey = Rgba([51, 53, 58, 255]);
+        let mut pixels = RgbaImage::from_pixel(72, 48, white);
+        for y in 12..22 {
+            for x in 12..22 { pixels.put_pixel(x, y, ink); }
+        }
+        pixels.save(&file.path).unwrap();
+        let mut store = Store::open(&db).unwrap();
+        let parent = store.snapshot().active_scene_id;
+        store.add_asset_at(&parent, image, 0.1, 0.2).unwrap();
+        let snapshot = store.create_blackboard_document(&parent, bg.clone()).unwrap();
+        let id = snapshot.active_scene_id;
+        let current = |store: &Store| store.snapshot().scenes.into_iter()
+            .find(|s| s.id == id).unwrap();
+        let render = |board: &Scene| preview_with_images(
+            &root, &bg, &board.regions[0], &board.items, &work,
+        ).unwrap().into_rgba8();
+        let board = current(&store);
+        let region = &board.regions[0];
+        let before = render(&board);
+        assert_eq!(*before.get_pixel(36, 46), ink);
+        let area = Area { x: 28, y: 38, width: 18, height: 18 };
+        let anchor = repair_anchor(region, &board.items, area).unwrap().unwrap();
+        assert!(repair_anchor(region, &board.items, Area { x: 14, ..area }).unwrap().is_none());
+        let fence = mewu_core::visual_source_fence(&bg, region).unwrap();
+        let patch = rectangle_patch(&before, area, &|| Ok(())).unwrap();
+        let lifted = extract_content(&before, area, &patch, &|| Ok(())).unwrap();
+        let repair = layout_with_parent(patch, RasterRole::Repair, &fence, None, Some(anchor)).unwrap();
+        let copy = layout(lifted, RasterRole::Extracted, &fence).unwrap();
+        let drawings = vec![drawing(&repair, 28., 38.), drawing(&copy, 28., 38.)];
+        store.append_raster_edit(&id, &region.id, &fence, drawings, vec![repair, copy]).unwrap();
+        let mut item = board.items[0].clone();
+        item.x = 0.45;
+        item.width *= 1.5;
+        item.height *= 1.5;
+        store.apply(SceneCommand::UpdateItem { scene_id: id.clone(), item: item.clone() }).unwrap();
+        let moved = render(&current(&store));
+        assert_eq!(*moved.get_pixel(115, 55), white);
+        assert_eq!(*moved.get_pixel(36, 46), ink);
+        assert_eq!(*moved.get_pixel(30, 40), grey);
+        store.apply(SceneCommand::UndoDrawing {
+            scene_id: id.clone(), region_id: region.id.clone(), background_id: bg.id.clone(), expected_revision: 1,
+        }).unwrap();
+        let undone = render(&current(&store));
+        assert_eq!(*undone.get_pixel(115, 55), ink);
+        assert_eq!(*undone.get_pixel(36, 46), grey);
+        store.apply(SceneCommand::RedoDrawing {
+            scene_id: id.clone(), region_id: region.id.clone(), background_id: bg.id.clone(), expected_revision: 2,
+        }).unwrap();
+        drop(store);
+        let mut store = Store::open(&db).unwrap();
+        assert_eq!(render(&current(&store)), moved);
+        store.apply(SceneCommand::RemoveItem { scene_id: id.clone(), item_id: item.id }).unwrap();
+        let (_, preview) = prepare_preview(&root, &current(&store), &work).unwrap();
+        let cleared = image::open(&preview.path).unwrap().into_rgba8();
+        assert_eq!(*cleared.get_pixel(115, 55), grey);
+        assert_eq!(*cleared.get_pixel(30, 40), grey);
+        assert_eq!(*cleared.get_pixel(36, 46), ink);
+        assert_eq!(image::open(&file.path).unwrap().into_rgba8(), pixels);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

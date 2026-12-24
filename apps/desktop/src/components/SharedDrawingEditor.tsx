@@ -175,7 +175,7 @@ export default function SharedDrawingEditor(props: Props) {
   });
   const addedPreviewMosaic = createMemo(() => previewDrawing()?.kind === 'mosaic');
   const drawingIds = createMemo(() => {
-    const ordered = drawingOrder(visibleDrawings().flatMap(value=>pixelDraft()?.get(value.id)??[value])).filter(value => !storedIndex().has(value.id));
+    const ordered = drawingOrder(visibleDrawings().flatMap(value=>pixelDraft()?.get(value.id)??[value])).filter(value => !value.rich?.boardAnchor && !storedIndex().has(value.id));
     const ids = [...storedIndex().keys(), ...ordered.map(value => value.id)];
     const addedId = addedPreviewId();
     for (const value of [...groupDraft(), ...recoveredDrawings(), ...(historyPreview() === undefined ? queuedDrawings() : [])]) if (!ids.includes(value.id)) ids.push(value.id);
@@ -1141,7 +1141,7 @@ export default function SharedDrawingEditor(props: Props) {
   // recreates every media element when a snapshot supplies a fresh callback.
   // Keep the layer's component owner until its actual editor source changes.
   const objectLayerIdentity = createMemo(() => props.objects ? JSON.stringify([identity(), props.port.sourceIdentity()]) : undefined);
-  const ObjectLayer = () => props.objects?.(() => tool() === 'select');
+  const ObjectLayer = () => props.objects?.(() => tool() === 'select', visibleDrawings);
   return <div ref={editorShell} class="drawing-editor" classList={{'drawing-blackboard':props.blackboard}} onPointerMove={props.onObjectPointerMove} onPointerLeave={props.onObjectPointerLeave} onContextMenu={event=>{if(props.blackboard){event.preventDefault();event.stopPropagation();}}} onPointerDown={event => event.stopPropagation()}>
     <Show when={objectLayerIdentity()} keyed><ObjectLayer /></Show>
     <Show when={props.blackboard&&tool()==='select'}><div class="drawing-selection-background" style={{left:`${props.box.x}px`,top:`${props.box.y}px`,width:`${props.box.width}px`,height:`${props.box.height}px`}} onPointerDown={pointerBegin} onMouseDown={mouseBegin} onPointerMove={event => drawingInput.observe(event)}/></Show>

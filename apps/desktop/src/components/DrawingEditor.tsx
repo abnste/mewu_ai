@@ -23,7 +23,7 @@ interface Props {
   blackboard?:boolean;onRegisterHistory?:RegisterDrawingHistory;
   onFinishBlackboard?:()=>Promise<boolean>;
   extraTools?:()=>JSX.Element;
-  objects?:(interactive:()=>boolean)=>JSX.Element;
+  objects?:(interactive:()=>boolean,visible:()=>Drawing[])=>JSX.Element;
   objectsFlush?:DrawingFlush;
   onObjectPointerMove?:(event:PointerEvent)=>void;
   onObjectPointerLeave?:()=>void;
@@ -39,6 +39,10 @@ export default function DrawingEditor(props:Props) {
   const mosaicContext = () => props.background ? {sceneId:props.sceneId,background:props.background,override:mosaicSource(),region:props.sourceRegion??props.region} : undefined;
   const raster:NonNullable<DrawingEditorPort['raster']> = {apply:async(mode,points,width)=>{
     if(!props.background||!props.onRasterSnapshot||props.documentOnly)throw Error('此选区不能修补');
+    if (props.objectsFlush?.interacting?.()) {
+      const owner = target();
+      await props.objectsFlush(() => props.sceneId === owner.sceneId && props.region.id === owner.regionId && props.backgroundId === owner.backgroundId);
+    }
     const receipt=await applyRasterEdit({sceneId:props.sceneId,background:props.background,region:props.sourceRegion??props.region},mode,points,width);
     props.onRasterSnapshot(receipt.snapshot);
     return {selectedId:receipt.selectedId??undefined};

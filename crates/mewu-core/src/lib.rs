@@ -40,7 +40,7 @@ pub use persistence_timing::{
     PersistenceMark, PersistenceObserver, PersistencePhase, PersistenceTiming,
 };
 pub use rich_annotations::{
-    RasterRole, RichAlignment, RichContent, RichDrawingRef, RichKind, RichLayout,
+    BoardImageAnchor, RasterRole, RichAlignment, RichContent, RichDrawingRef, RichKind, RichLayout,
     RichRendererIdentity, VerifiedRichLayout, MAX_RICH_CONTENT_BYTES, MAX_RICH_PIXELS,
     MAX_RICH_PNG_BYTES, MAX_RICH_RUN_CONTENT_BYTES, MAX_RICH_RUN_PNG_BYTES, RICH_DRAWING_COLOR,
     RICH_DRAWING_STROKE_WIDTH,

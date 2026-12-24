@@ -66,7 +66,7 @@ export interface SharedDrawingEditorProps {
   blackboard?:boolean;
   onFinishBlackboard?:()=>Promise<boolean>;
   extraTools?:()=>JSX.Element;
-  objects?:(interactive:()=>boolean)=>JSX.Element;
+  objects?:(interactive:()=>boolean,visible:()=>Drawing[])=>JSX.Element;
   objectsFlush?:DrawingFlush;
   onObjectPointerMove?:(event:PointerEvent)=>void;
   onObjectPointerLeave?:()=>void;
