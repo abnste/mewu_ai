@@ -21,7 +21,7 @@ const declaration = name => { const node = body.find(value => value.type === 'Fu
 const queueSourceEffect=body.find(node=>node.type==='ExpressionStatement'&&node.expression.type==='CallExpression'&&node.expression.callee.name==='createEffect'&&node.expression.arguments[0]?.type==='CallExpression'&&node.expression.arguments[0].arguments[0]?.name==='queueSource').expression.arguments[0].arguments[1];
 const gestureSourceEffect=body.find(node=>node.type==='ExpressionStatement'&&node.expression.type==='CallExpression'&&node.expression.callee.name==='createEffect'&&node.expression.arguments[0]?.type==='CallExpression'&&node.expression.arguments[0].arguments[0]?.name==='gestureSource');
 assert.ok(gestureSourceEffect,'actual production gestureSource effect');
-const actual = ['drawingInput', 'pointerBegin', 'mouseBegin', 'diagnoseInput', 'cacheKey', 'strokeSource', 'continuousStrokes', 'gestureIdentity', 'point', 'target', 'editableIds', 'cachedStrokes', 'restoreStrokeDraft', 'newStrokeQueue', 'strokeCacheKey', 'releaseFailedStrokes', 'storeEdit', 'cancelEdit', 'commit', 'saveText', 'loadLatest', 'confirmText', 'begin', 'beginRaster', 'beginStored', 'selectionGesture', 'beginMarquee', 'beginGroup', 'beginDuplicate', 'readHistory', 'historyAcknowledged', 'createHistoryLane', 'drainHistory', 'history', 'historyAvailable', 'choose', 'closeEditor', 'removeAction', 'remove', 'keyboard', 'blur', 'resize'].map(declaration).join('\n');
+const actual = ['drawingInput', 'pointerBegin', 'mouseBegin', 'diagnoseInput', 'cacheKey', 'strokeSource', 'continuousStrokes', 'gestureIdentity', 'point', 'target', 'editableIds', 'cachedStrokes', 'restoreStrokeDraft', 'newStrokeQueue', 'strokeCacheKey', 'releaseFailedStrokes', 'storeEdit', 'cancelEdit', 'commit', 'saveText', 'loadLatest', 'confirmText', 'begin', 'activeExtraction', 'beginRaster', 'beginStored', 'selectionGesture', 'beginMarquee', 'beginGroup', 'beginDuplicate', 'readHistory', 'historyAcknowledged', 'createHistoryLane', 'drainHistory', 'history', 'historyAvailable', 'choose', 'closeEditor', 'removeAction', 'remove', 'drawingClipboard', 'copySelection', 'pasteSelection', 'keyboard', 'blur', 'resize'].map(declaration).join('\n');
 const module = new SourceTextModule(transform(`
 import { DrawingMouseInput,recordDrawingInput,DrawingInputPhase,untrack,DrawingHistoryLane,projectDrawingHistory,DrawingAddQueue,drawingFrame,drawingPointerSamples,settleDrawingEdit,drawingMoveDelta,drawingBounds,constrainedEnd,validNextNumber,t,blackboardImage,propertyDraft,drawingDrafts,strokeKinds,selectionBox,marqueeDrawings,movedDrawings,selectionRemovals,batch,createSignal,createMemo,createEffect,on,nativeSelectOwnsEscape } from 'deps';
 export class Element { closest() { return {getAttribute:()=>this.id}; } }
@@ -102,6 +102,36 @@ test('consecutive extractions use one tool choice and a canceled drag never subm
     assert.deepEqual(calls.map(c=>[c.mode,c.points[0].x]),[['extract',10],['extract',210]]);
     assert.deepEqual(f.errors,[]);
   } finally { f.dispose();clock.restore(); }
+});
+
+test('a cut is selected and draggable before the next extraction without changing tools',async()=>{
+  const clock=frames(),values=[],f=ordinaryMoveFixture(values);
+  f.props.port.raster={apply:async(mode,points)=>{
+    assert.equal(mode,'extract');
+    const id='cut'+values.length;
+    values.push({id,kind:'rich',rich:{kind:'extracted'},color:'#123456',strokeWidth:1,points});
+    f.props.revision++;
+    return {selectedId:id};
+  }};
+  try {
+    f.tool('extract');
+    const drag=async(x,y,target)=>{
+      f.begin(event('pointerdown',x,y,{target}));
+      f.window.emit(event('pointermove',x+40,y+60));
+      f.window.emit(event('pointerup',x+40,y+60));
+      await tick();
+    };
+    await drag(50,60);
+    assert.deepEqual(plain(f.selection()),['cut0']);
+    const target=new module.namespace.Element();target.id='cut0';
+    await drag(55,65,target);
+    assert.deepEqual(f.commands.map(c=>c.type),['update_drawing']);
+    assert.deepEqual(plain(values[0].points),[{x:90,y:120},{x:130,y:180}]);
+    await drag(170,160);
+    assert.equal(values.length,2);
+    assert.deepEqual(plain(f.selection()),['cut1']);
+    assert.deepEqual(f.errors,[]);
+  }finally{f.dispose();clock.restore();}
 });
 
 // Capture-phase document observation and surface handlers follow the real DOM order.
@@ -720,6 +750,7 @@ export function fixture(props,state){props={...props,port:{...props.port,drawing
 const visibleDrawings=()=>state.historyPreview?.()??drawings();${['drawingIndex','storedIndex','activeDraftId'].map(declaration).join('\n')}
 const previewDrawing=()=>draft(),groupDraft=()=>[],selectedIds=()=>[selected()],queuedDrawings=()=>state.queued?.()??[],recoveredDrawings=()=>state.recovered?.()??[];${declaration('previews')}
 const copyModifier=()=>false;const pixelIndex=()=>state.pixelIndex?.()??new Map();
+${declaration('activeExtraction')}
 ${declaration('DrawingItem')};return <DrawingItem id={props.id}/>;}`,{pointer,selection:{linkedRepairPreview:(drawing)=>drawing}});
 const descendants=(node,tag)=>[...(node.tag===tag?[node]:[]),...node.children.flatMap(child=>descendants(child,tag))];
 
@@ -861,6 +892,23 @@ test('real color picker keeps fallback out of the panel, saves only final custom
     assert.equal(descendants(root,'div').find(node=>node.props.class==='drawing-color-panel'),undefined);
     setValue('#765432');buttons[1].props.onClick();
     assert.deepEqual(JSON.parse(stored.get(colors.colorHistoryKey)),['#EE4848','#765432'],'closing a preview clears its old base before another object color is selected');
+    buttons[1].getBoundingClientRect=buttons[0].getBoundingClientRect;buttons[1].props.onClick();
+    const plane=descendants(root,'div').find(node=>node.props.class==='drawing-color-plane');
+    plane.getBoundingClientRect=()=>({left:10,top:20,width:218,height:126});
+    plane.setPointerCapture=()=>{};plane.hasPointerCapture=()=>false;
+    const pick=(x,y)=>{
+      const e={pointerId:7,currentTarget:plane,button:0,clientX:10+x,clientY:20+y,preventDefault(){}};
+      plane.props.onPointerDown(e);plane.props.onPointerUp(e);
+      return value();
+    };
+    assert.equal(pick(5,121),'#000000');
+    assert.equal(pick(5,5),'#FFFFFF');
+    const rainbow=descendants(root,'input').find(node=>node.props.class==='drawing-color-hue');
+    rainbow.props.onInput({currentTarget:{value:'240'}});
+    assert.equal(pick(213,5),'#0000FF');
+    assert.equal(pick(213,121),'#000000');
+    assert.equal(plane.children[0].props.style.left,'calc(100% + -6px)');
+    assert.equal(pick(109,63),'#404080');
     dispose();dispose=undefined;
   }finally{dispose?.();for(let i=0;i<names.length;i++){if(before[i])Object.defineProperty(globalThis,names[i],before[i]);else delete globalThis[names[i]];}}
 });
@@ -1490,6 +1538,37 @@ function deleteKey(f,extra={}){
  const e={type:'keydown',key:'Delete',target:null,isComposing:false,keyCode:46,repeat:false,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;},...extra};
  try{f.keyboard(e);return e;}finally{globalThis.document=old;}
 }
+test('editor clipboard snapshots manual strokes, supports repeated paste and preserves native text shortcuts',async()=>{
+ const clock=frames(),f=selectThreeFixture();
+ try{
+  const key=(key,options={})=>deleteKey(f,{key,ctrlKey:true,...options});
+  assert.ok(!key('v').prevented);
+  selectThree(f);
+  const input=new module.namespace.Element();input.closest=s=>s.includes('textarea')?{}:null;
+  for(const k of ['c','v'])assert.ok(!key(k,{target:input}).prevented);
+  assert.ok(!key('c',{isComposing:true}).prevented);
+  assert.ok(key('c').prevented);
+  assert.equal(f.commands.length,0);
+  f.values[0].points[0].x=101;
+  f.values.length=0;
+  f.props.onCommand=async command=>{
+   f.commands.push(plain(command));
+   f.values.push(...plain(command.drawings));f.props.revision++;
+  };
+  assert.ok(key('v').stopped);await tick();
+  assert.equal(f.commands.length,1);
+  const action=f.commands[0];assert.equal(action.type,'add_drawings');
+  assert.deepEqual(action.drawings.map(d=>d.points[0]),[{x:17,y:38},{x:17,y:68},{x:17,y:98}]);
+  assert.deepEqual(plain(f.selection()),action.drawings.map(d=>d.id));
+  key('V',{ctrlKey:false,metaKey:true});await tick();
+  assert.equal(f.commands.length,2);
+  assert.equal(new Set(f.values.map(d=>d.id)).size,6);
+  assert.equal(f.values[3].points[0].x,24);
+  f.props.source='other';assert.ok(!key('v').prevented);
+  assert.deepEqual(f.errors,[]);
+ }finally{f.dispose();clock.restore();}
+});
+
 test('actual marquee followed by Delete sends one exact batch; one Undo restores every object in original order',async()=>{
  const clock=frames(),f=selectionDeleteFixture();try{
   const original=plain(f.values);selectThree(f);const e=deleteKey(f);await tick();

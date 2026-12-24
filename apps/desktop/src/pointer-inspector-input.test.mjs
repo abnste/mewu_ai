@@ -17,17 +17,18 @@ const body = ast.program.body.find(node => node.type === 'ExportDefaultDeclarati
 const output = body.body.at(-1);
 assert.equal(output.type, 'ReturnStatement');
 // Only JSX presentation is omitted; all event handlers and effects run unchanged.
-const component = new SourceTextModule(stripTypeScriptTypes(source.slice(0, output.start) + 'return null;' + source.slice(output.end), { mode: 'transform' }));
+const component = new SourceTextModule(stripTypeScriptTypes(source.slice(0, output.start) + 'return copied;' + source.slice(output.end), { mode: 'transform' }));
 const samples = [], copies = [];
 await component.link(name => name === 'solid-js' ? synthetic(solid) : name.endsWith('/pointer-inspector') ? synthetic(core.namespace)
   : name.endsWith('/pointer-bridge') ? synthetic({ getPointerSample: async request => { samples.push(request); return { ...request, hex: '#1234AB', dataUrl: 'data:image/png;base64,AAAA' }; } })
+  : name.endsWith('/i18n') ? synthetic({ t: value => value })
   : name.endsWith('/clipboard-text') ? synthetic({ writeClipboardText: async value => { copies.push(value); } })
   : name.endsWith('.css') ? synthetic({}) : (() => { throw Error(`Unexpected import ${name}`); })());
 await component.evaluate();
 
 test('Actual magnifier handlers batch hit testing, flush exact copy, and cancel on blur, source change and disposal', async () => {
   const prior = new Map(), frames = new Map(), window = new EventTarget(), document = new EventTarget();
-  let frameId = 0, hitTests = 0, handle, dispose, disabled;
+  let frameId = 0, hitTests = 0, handle, dispose, disabled, copied;
   document.documentElement = new EventTarget(); document.body = {}; document.hidden = false;
   document.hasFocus = () => true; document.querySelector = () => null;
   document.elementFromPoint = () => { hitTests++; return { closest: selector => selector === '.capture-surface' ? {} : null }; };
@@ -41,7 +42,7 @@ test('Actual magnifier handlers batch hit testing, flush exact copy, and cancel 
   try {
     solid.createRoot(cleanup => {
       dispose = cleanup; const [off, setOff] = solid.createSignal(false); disabled = setOff;
-      component.namespace.default({ sceneId: 'scene', background: { id: 'background', width: 1280, height: 720 }, imageBox: { x: 0, y: 0, width: 1280, height: 720 },
+      copied = component.namespace.default({ sceneId: 'scene', background: { id: 'background', width: 1280, height: 720 }, imageBox: { x: 0, y: 0, width: 1280, height: 720 },
         get disabled() { return off(); }, blockedAt: () => false, onReady: value => { handle = value; }, onError: error => { throw Error(error); } });
     });
     for (let x = 1; x <= 500; x++) move(x);
@@ -50,8 +51,10 @@ test('Actual magnifier handlers batch hit testing, flush exact copy, and cancel 
     assert.equal(hitTests, 1); assert.equal(samples.length, 1); assert.equal(samples[0].x, 500);
     move(650); assert.equal(handle.copy(), true); await tick();
     assert.equal(samples.at(-1).x, 650); assert.deepEqual(copies, ['#1234AB']); assert.equal(frames.size, 0);
+    assert.equal(copied(), '#1234AB');
     move(700); window.dispatchEvent(new Event('blur')); assert.equal(frames.size, 0); assert.equal(handle.copy(), false);
     move(800); disabled(true); assert.equal(frames.size, 0); assert.equal(handle.copy(), false);
+    assert.equal(copied(), undefined);
     disabled(false); move(900); dispose(); assert.equal(handle, undefined); assert.equal(frames.size, 0);
     move(950); await tick(); assert.equal(samples.length, 2);
   } finally {

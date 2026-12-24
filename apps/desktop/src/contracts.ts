@@ -33,6 +33,7 @@ export interface ReplayRegionGeometry { type: 'undo_region_geometry' | 'redo_reg
 interface DrawingTarget { sceneId: string; regionId: string; backgroundId: string; expectedRevision: number }
 export type DrawingCommand = DrawingTarget & (
   | { type: 'add_drawing' | 'update_drawing'; drawing: Drawing }
+  | {type:'add_drawings';drawings:Drawing[]}
   | {type:'update_drawings';drawings:Drawing[]}
   | {type:'duplicate_drawings';drawingIds:string[];offset:DrawingPoint}
   | {type:'erase_drawing_strokes';erasures:DrawingStrokeErase[]}
@@ -118,6 +119,7 @@ export type SceneCommand =
   | { type: 'set_agent'; sceneId: string; agentId: string };
 export type ImageAnnotationEdit =
   | { type: 'add_drawing' | 'update_drawing'; drawing: Drawing }
+  | { type: 'add_drawings'; drawings: Drawing[] }
   | { type: 'update_drawings'; drawings: Drawing[] }
   | {type:'duplicate_drawings';drawingIds:string[];offset:DrawingPoint}
   | { type: 'erase_drawing_strokes'; erasures: DrawingStrokeErase[] }

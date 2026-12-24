@@ -643,6 +643,10 @@ export async function previewDrawingCommand(command:DrawingCommand):Promise<Snap
     for(const id of selected){const drawing=drawings.find(d=>d.id===id);if(!drawing)throw Error('绘制对象已不存在');if(drawing.rich?.kind==='repair')throw Error('背景修补只能随历史撤销');}
     const batch:DrawingEdit[]=drawings.flatMap((drawing,index)=>selected.has(drawing.id)||Boolean(drawing.rich?.parentId&&selected.has(drawing.rich.parentId))?[{index,before:structuredClone(drawing),after:null}]:[]).reverse();
     for(const edit of batch)apply(edit,true);history.undo.push({batch});history.redo=[];if(history.undo.length>128)history.undo.shift();
+  }else if(command.type==='add_drawings'){
+    if(!command.drawings.length || command.drawings.length>48 || command.drawings.some(d=>d.origin||d.rich||d.kind==='rich'))throw Error('绘制批次无效');
+    const batch:DrawingEdit[]=command.drawings.map((drawing,i)=>({index:drawings.length+i,before:null,after:structuredClone(drawing)}));
+    for(const edit of batch)apply(edit,true);history.undo.push({batch});history.redo=[];
   }else if(command.type==='duplicate_drawings'){
     if(!command.drawingIds.length||command.drawingIds.length>48||new Set(command.drawingIds).size!==command.drawingIds.length||![command.offset.x,command.offset.y].every(Number.isFinite))throw Error('复制批次无效');
     const copies=command.drawingIds.map(id=>{const old=drawings.find(d=>d.id===id);if(!old||old.rich?.kind==='repair'||old.rich?.parentId)throw Error('复制来源无效');return {...structuredClone(old),id:crypto.randomUUID(),points:old.points.map(p=>({x:p.x+command.offset.x,y:p.y+command.offset.y}))};});

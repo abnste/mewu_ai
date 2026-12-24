@@ -62,6 +62,7 @@ pub(crate) fn authoring_command(engine: &Engine, command: &SceneCommand) -> Resu
         | RemoveRegion { scene_id, .. }
         | AddDrawing { scene_id, .. }
         | UpdateDrawing { scene_id, .. }
+        | AddDrawings { scene_id, .. }
         | UpdateDrawings { scene_id, .. }
         | DuplicateDrawings { scene_id, .. }
         | EraseDrawingStrokes { scene_id, .. }

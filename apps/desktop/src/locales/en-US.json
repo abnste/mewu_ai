@@ -702,6 +702,7 @@
   "准备中": "Preparing",
   "删除对象 · Delete": "Delete object · Delete",
   "删除标注": "Delete annotation",
+  "绘制对象已不存在": "The drawing no longer exists.",
   "删除绘制对象": "Delete drawing",
   "删除视频标注": "Delete video annotation",
   "删除连接": "Delete connection",

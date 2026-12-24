@@ -124,7 +124,7 @@ export default function SharedDrawingEditor(props: Props) {
     if(!button)return;const r=button.getBoundingClientRect(),bar=toolbar.getBoundingClientRect();
     setPropertyAnchor({x:r.left-bar.left,y:r.top-bar.top,width:r.width,height:r.height});setPropertyMenu(!['select','extract','mosaic'].includes(button.dataset.drawingTool!)&&(button.getAttribute('aria-expanded')!=='true'));
   };
-  onMount(()=>{const close=(event:PointerEvent)=>{if(props.blackboard&&propertyMenu()&&event.target instanceof Node&&!toolbar.contains(event.target))setPropertyMenu(false);};document.addEventListener('pointerdown',close,true);onCleanup(()=>document.removeEventListener('pointerdown',close,true));});
+  onMount(()=>{const close=(event:PointerEvent)=>{if(props.blackboard&&propertyMenu()&&event.target instanceof Node&&!toolbar.contains(event.target)&&!(event.target instanceof Element&&event.target.closest('.drawing-color-panel')))setPropertyMenu(false);};document.addEventListener('pointerdown',close,true);onCleanup(()=>document.removeEventListener('pointerdown',close,true));});
   const [toolsWidth, setToolsWidth] = createSignal(680);
   // Dock from the stable tool bubble, not the changing property bubble.
   const rightDocked = () => !props.blackboard && props.box.x + toolsWidth() + 6 > viewport().width;
@@ -560,6 +560,10 @@ export default function SharedDrawingEditor(props: Props) {
       void commit({...target(revision),type:'update_drawings',drawings:values}).finally(()=>{if(!disposed)setGroupDraft([]);});
     });
   }
+  // Keep the last cut movable while a drag on the rest of the canvas cuts again.
+  function activeExtraction(value: Drawing | undefined) {
+    return tool() === 'extract' && !!value && value.id === selected() && value.rich?.kind === 'extracted';
+  }
   function beginRaster(event:PointerEvent, mode:'extract'|'heal') {
     const raster=props.port.raster;
     if (!raster || disabled() || edit() || cancelGesture) return;
@@ -576,8 +580,12 @@ export default function SharedDrawingEditor(props: Props) {
       setPending(true);const token=++serial, identityAtStart=identity();
       const request=raster.apply(mode,points.map(p=>({...p})),brush).then(value=>{
         if(disposed||token!==serial||identityAtStart!==identity()||props.port.raster!==raster)return false;
-        // Extract is repeatable. The image's drag handle remains independently usable.
-        if(mode!=='extract'&&value.selectedId){setSelected(value.selectedId);setTool('select');}
+        const id = value.selectedId;
+        if (id) batch(() => {
+          setSelectedIds([id]);
+          setSelected(id);
+          if (mode !== 'extract') setTool('select');
+        });
         return true;
       }).catch(error=>{if(!disposed&&identityAtStart===identity())report(error);return false;}).finally(()=>{if(flight===request)flight=undefined;if(!disposed&&token===serial)setPending(false);});
       flight=request;
@@ -625,7 +633,6 @@ export default function SharedDrawingEditor(props: Props) {
     if (edit()) { diagnoseInput(DrawingInputPhase.rejected, event, 6); void saveText(); return; }
     svg.focus({ preventScroll: true });
     if (!forcedImage && tool() === 'eraser') { beginErase(event); return; }
-    if (!forcedImage && (tool() === 'extract' || tool() === 'heal')) { beginRaster(event,tool() as 'extract'|'heal'); return; }
     const initialBox = svg.getBoundingClientRect();
     if (initialBox.width <= 0 || initialBox.height <= 0) { diagnoseInput(DrawingInputPhase.rejected, event, 7); return; }
     const initialFrame = props.port.frame();
@@ -633,7 +640,11 @@ export default function SharedDrawingEditor(props: Props) {
     const strokeRevision = historyLane?.revisionIdentity() ?? strokeQueue?.revisionIdentity() ?? revision;
     const hitId = event.target instanceof Element ? event.target.closest('[data-drawing-id]')?.getAttribute('data-drawing-id') : undefined;
     const hit = forcedImage ?? (hitId && editableIds().has(hitId) ? drawings().find(value => value.id === hitId) : undefined);
-    const kind=forcedImage||((event.ctrlKey||event.metaKey)&&(hit||props.port.stored?.().some(value=>value.id===hitId)))?'select':originalTool;
+    const moveCut = activeExtraction(hit);
+    if (!forcedImage && !moveCut && (originalTool === 'extract' || originalTool === 'heal')) {
+      beginRaster(event, originalTool); return;
+    }
+    const kind=forcedImage||moveCut||((event.ctrlKey||event.metaKey)&&(hit||props.port.stored?.().some(value=>value.id===hitId)))?'select':originalTool;
     if (kind === 'mosaic' && !mosaicReady()) return;
     if (['highlighter', 'mark'].includes(kind) && props.port.highlight && !highlightReady()) return;
     const stored=props.port.stored?.().find(value=>value.id===hitId);
@@ -960,6 +971,55 @@ export default function SharedDrawingEditor(props: Props) {
       if (ok && number && number.preference === numberPreference && validNextNumber(nextNumber()) === (redo ? number.previous : number.next)) setNextNumber(String(redo ? number.next : number.previous));
     });
   }
+  // This clipboard belongs to one drawing surface. Host-owned layouts and
+  // video annotations can only be duplicated by ID, never supplied by the UI.
+  let drawingClipboard: {source:string; ids:string[]; vectors?:Drawing[]; count:number} | undefined;
+  function copySelection() {
+    const selectedSet = new Set(selectedIds().length ? selectedIds() : [selected()]);
+    const values = drawings().filter(d => selectedSet.has(d.id) && props.port.canSelect(d));
+    const ids = props.port.stored?.().filter(d => selectedSet.has(d.id)).map(d => d.id) ?? values.map(d => d.id);
+    if (!ids.length) return false;
+    const manual = !props.port.stored && values.every(d => !d.origin && !d.rich && d.kind !== 'rich');
+    // Snapshot nested points and text runs, including Solid store proxies.
+    const vectors: Drawing[] | undefined = manual && props.port.allows({...target(), type:'add_drawings', drawings:values})
+      ? JSON.parse(JSON.stringify(values)) : undefined;
+    drawingClipboard = {source:identity(), ids, vectors, count:0};
+    return true;
+  }
+  async function pasteSelection(clip: NonNullable<typeof drawingClipboard>) {
+    const frame = props.port.frame(), source = props.port.sourceSize(), before = editableIds();
+    const step = 14 * (clip.count + 1);
+    const dx = Math.round(step * frame.width / props.box.width), dy = Math.round(step * frame.height / props.box.height);
+    let action: EditorDrawingAction;
+    if (clip.vectors) {
+      const boxes = clip.vectors.map(drawingBounds);
+      const x = boxes.some(b => b.x + b.width + dx > frame.x + frame.width) ? -dx : dx;
+      const y = boxes.some(b => b.y + b.height + dy > frame.y + frame.height) ? -dy : dy;
+      const copies = movedDrawings(clip.vectors,x,y,frame,source).map(d => ({...d,id:crypto.randomUUID()}));
+      action = {...target(), type:'add_drawings', drawings:copies};
+    } else {
+      if (!clip.ids.every(id => before.has(id))) { props.onError(t('绘制对象已不存在')); return; }
+      const stored = props.port.stored?.().find(d => d.id === clip.ids[0]);
+      const offset = {x:dx,y:dy};
+      if (stored && props.port.storedMove) {
+        const b = stored.bounds, next = props.port.storedMove(stored.id,b,offset);
+        offset.x = next.x - b.x; offset.y = next.y - b.y;
+      } else {
+        const values = drawings().filter(d => clip.ids.includes(d.id));
+        const first = movedDrawings(values,dx,dy,frame,source)[0];
+        if (!first) return;
+        offset.x = first.points[0].x - values[0].points[0].x;
+        offset.y = first.points[0].y - values[0].points[0].y;
+      }
+      action = {...target(),type:'duplicate_drawings',drawingIds:clip.ids,offset};
+    }
+    if (!await commit(action) || disposed || identity() !== clip.source) return;
+    clip.count++;
+    const added = [...editableIds()].filter(id => !before.has(id));
+    if (added.length === clip.ids.length) batch(() => {
+      setTool('select'); setSelectedIds(added); setSelected(added[0]);
+    });
+  }
   function keyboard(event: KeyboardEvent) {
     if(event.type==='keyup'&&(event.key==='Control'||event.key==='Meta')){setCopyModifier(false);return;}
     if ((event.target instanceof Element ? event.target : document.activeElement)?.closest('.drawing-color-panel')) return;
@@ -980,7 +1040,18 @@ export default function SharedDrawingEditor(props: Props) {
       if (cancelGesture) cancelGesture(); else if (!disabled() && textEditor()) confirmText(); else if (!disabled() && edit()) cancelUserEdit(); else if (!historyDisabled()) { if (props.blackboard) void done(); else void closeEditor(); }
       return;
     }
-    if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+    if ((event.target instanceof Element ? event.target : document.activeElement)?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (key === 'c' || key === 'v')) {
+      if (event.defaultPrevented || edit() || textEditor() || cancelGesture || disabled()) return;
+      if (key === 'c') {
+        if (!copySelection()) return;
+      } else {
+        if (!drawingClipboard || drawingClipboard.source !== identity()) return;
+        if (!event.repeat) void pasteSelection(drawingClipboard);
+      }
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
     if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) { event.preventDefault(); event.stopImmediatePropagation(); void history(event.shiftKey || event.key.toLowerCase() === 'y'); return; }
     if (event.repeat) return;
     if (event.key.toLowerCase() === 'p' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && props.onPin) { event.preventDefault(); event.stopImmediatePropagation(); void pin(); return; }
@@ -997,6 +1068,7 @@ export default function SharedDrawingEditor(props: Props) {
     strokeQueue?.stop(); strokeQueue = continuousStrokes() && !historyLane ? newStrokeQueue() : undefined; setQueuedDrawings([]); setRecoveredDrawings([]); editCacheKey = undefined;
   }));
   createEffect(on(identity, () => {
+    drawingClipboard = undefined;
     if (cancelGesture) diagnoseInput(DrawingInputPhase.canceled, undefined, 4); cancelGesture?.(); drawingInput.reset(); setDraft(undefined);
     const saved = props.documentOnly ? undefined : drawingDrafts.get(cacheKey()); setEdit(saved);
     if (saved) { setSelected(saved.drawing.id); setTool(saved.mode === 'text' ? 'text' : 'select'); }
@@ -1056,8 +1128,8 @@ export default function SharedDrawingEditor(props: Props) {
     const value = createMemo(() => {const saved=drawingIndex().get(item.id),preview=pixelIndex().get(item.id)??previews().get(item.id);return preview??(saved?linkedRepairPreview(saved,drawingIndex(),previews()):undefined);});
     const drawing = liveDrawing(item.id, () => value()!);
     const isPreview = createMemo(() => isDraft() || isEdit() || queuedDrawings().some(value => value.id === item.id) || recoveredDrawings().some(value => value.id === item.id));
-    const isSelected = createMemo(() => selectedIds().includes(item.id) && !(props.blackboard && value()?.rich?.kind === 'extracted'&&selectedIds().length===1));
-    const interactive = createMemo(() => (props.blackboard || copyModifier() || ['select', 'eraser', 'text'].includes(tool())) && Boolean(value() && props.port.canSelect(drawing)));
+    const isSelected = createMemo(() => selectedIds().includes(item.id) && !(props.blackboard && !activeExtraction(value()) && value()?.rich?.kind === 'extracted'&&selectedIds().length===1));
+    const interactive = createMemo(() => (props.blackboard || activeExtraction(value()) || copyModifier() || ['select', 'eraser', 'text'].includes(tool())) && Boolean(value() && props.port.canSelect(drawing)));
     const render = () => <>{props.port.render(drawing, interactive(), isSelected(), isPreview())}</>;
     const storedBounds = createMemo(() => storedPreviewId() === item.id ? storedDraft()?.bounds : undefined);
     const stored = createMemo(() => storedIndex().has(item.id) ? props.port.renderStored?.(item.id, copyModifier() || ['select', 'eraser', 'text'].includes(tool()), isSelected(), storedBounds()) : undefined);

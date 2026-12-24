@@ -250,33 +250,40 @@ fn apply_plugin_drawing_blocking(
         .drawing_tools(&plugin_id, plugin_revision, &contribution_id)?;
     use mewu_core::DrawingKind as K;
     use plugins::DrawingTool as T;
-    let tool = match &command {
-        SceneCommand::AddDrawing { drawing, .. } | SceneCommand::UpdateDrawing { drawing, .. } => {
-            Some(match drawing.kind {
-                K::Pen => T::Pen,
-                K::Line => T::Line,
-                K::Arrow => T::Arrow,
-                K::Rect => T::Rect,
-                K::Ellipse => T::Ellipse,
-                K::Text => T::Text,
-                K::Highlighter => T::Highlighter,
-                K::Mark => T::Mark,
-                K::Number => T::Number,
-                K::Mosaic => T::Mosaic,
-                K::Rich => return Err("富图层只能从文档入口编辑".into()),
-            })
+    let authorize = |drawing: &mewu_core::Drawing| -> Result<(), String> {
+        let tool = match drawing.kind {
+            K::Pen => T::Pen,
+            K::Line => T::Line,
+            K::Arrow => T::Arrow,
+            K::Rect => T::Rect,
+            K::Ellipse => T::Ellipse,
+            K::Text => T::Text,
+            K::Highlighter => T::Highlighter,
+            K::Mark => T::Mark,
+            K::Number => T::Number,
+            K::Mosaic => T::Mosaic,
+            K::Rich => return Err("富图层只能从文档入口编辑".into()),
+        };
+        if !tools.contains(&tool) {
+            return Err("此插件不提供该绘制工具".into());
+        }
+        Ok(())
+    };
+    match &command {
+        SceneCommand::AddDrawing { drawing, .. } | SceneCommand::UpdateDrawing { drawing, .. } => authorize(drawing)?,
+        SceneCommand::AddDrawings { drawings, .. } => {
+            for drawing in drawings {
+                authorize(drawing)?;
+            }
         }
         SceneCommand::DuplicateDrawings { .. }
         | SceneCommand::RemoveDrawing { .. }
         | SceneCommand::RemoveDrawings { .. }
         | SceneCommand::EraseDrawingStrokes { .. }
         | SceneCommand::UndoDrawing { .. }
-        | SceneCommand::RedoDrawing { .. } => None,
+        | SceneCommand::RedoDrawing { .. } => (),
         _ => return Err("此入口仅接受绘制操作".into()),
     };
-    if tool.is_some_and(|tool| !tools.contains(&tool)) {
-        return Err("此插件不提供该绘制工具".into());
-    }
     let mut engine = host.lock()?;
     host.exit.ensure_scene_command(&command)?;
     crate::optional_capabilities::authoring_command(&engine, &command)?;

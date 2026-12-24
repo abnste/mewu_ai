@@ -4,9 +4,9 @@
 .drawing-color-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;font-weight:600}
 .drawing-color-heading button{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--muted,#6c7c91)}
 .drawing-color-heading button:hover{background:var(--accent-soft,#eaf1fa)}
-.drawing-color-plane{position:relative;width:100%;height:126px;border-radius:9px;background-image:linear-gradient(to top,var(--surface-subtle),transparent),linear-gradient(to right,var(--surface),transparent);cursor:crosshair;touch-action:none;overflow:hidden}
-.drawing-color-plane i{position:absolute;width:12px;height:12px;border:2px solid var(--line);border-radius:50%;box-shadow:0 0 0 1px color-mix(in srgb,var(--shadow-color) 40%,transparent);transform:translate(-50%,-50%);pointer-events:none}
-.drawing-color-hue{appearance:none;display:block;width:100%;height:10px;margin:14px 0 16px;border:0;border-radius:5px;background:linear-gradient(to right,var(--danger),var(--warning),var(--success),var(--accent),var(--accent),var(--accent),var(--danger));cursor:pointer}
+.drawing-color-plane{position:relative;width:100%;height:126px;border-radius:9px;background-image:linear-gradient(to top,#000 6px,rgba(0,0,0,0) calc(100% - 6px)),linear-gradient(to right,#fff 6px,rgba(255,255,255,0) calc(100% - 6px));cursor:crosshair;touch-action:none;overflow:hidden}
+.drawing-color-plane i{position:absolute;width:12px;height:12px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #0009,inset 0 0 0 1px #0006;transform:translate(-50%,-50%);pointer-events:none}
+.drawing-color-hue{appearance:none;display:block;width:100%;height:10px;margin:14px 0 16px;border:0;border-radius:5px;background:linear-gradient(to right,#f00 7px,#ff0,#0f0,#0ff,#00f,#f0f,#f00 calc(100% - 7px));cursor:pointer}
 .drawing-color-hue::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border:2px solid white;border-radius:50%;background:transparent;box-shadow:0 0 0 1px color-mix(in srgb,var(--shadow-color) 50.2%,transparent)}
 .drawing-color-values{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:6px;margin-bottom:12px}
 .drawing-color-values label{display:flex;flex-direction:column;gap:4px;min-width:0}

@@ -36,6 +36,7 @@ fn serialized_size(value: &(impl serde::Serialize + ?Sized)) -> Result<usize> {
 
 pub(crate) enum Mutation {
     Add(Drawing),
+    ManualBatch(Vec<Drawing>),
     AppendBatch(Vec<Drawing>),
     Duplicate(Vec<String>, crate::DrawingPoint),
     Update(Drawing),
@@ -449,6 +450,13 @@ pub(crate) fn apply(region: &mut Region, background: &Asset, mutation: Mutation)
             return commit_batch(region, background, batch);
         }
     }
+    if let Mutation::ManualBatch(values) = mutation {
+        // The editor may paste vector snapshots, never host-owned assets or origins.
+        if values.iter().any(|d| d.origin.is_some() || d.kind == DrawingKind::Rich || d.rich.is_some()) {
+            return Err(invalid("手绘不能指定 AI 来源"));
+        }
+        return apply(region, background, Mutation::AppendBatch(values));
+    }
     if let Mutation::AppendBatch(values) = mutation {
         if values.is_empty() || values.len() > 48 {
             return Err(invalid("绘制批次无效"));
@@ -558,7 +566,7 @@ pub(crate) fn apply(region: &mut Region, background: &Asset, mutation: Mutation)
             validate(region, Some(background))?;
             return Ok(true);
         }
-        Mutation::Duplicate(..) | Mutation::AppendBatch(_) | Mutation::UpdateBatch(_) | Mutation::EraseStrokes(_) | Mutation::RemoveBatch(_) => {
+        Mutation::Duplicate(..) | Mutation::ManualBatch(_) | Mutation::AppendBatch(_) | Mutation::UpdateBatch(_) | Mutation::EraseStrokes(_) | Mutation::RemoveBatch(_) => {
             unreachable!("handled above")
         }
     };
@@ -815,6 +823,23 @@ mod history_replay_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn manual_paste_is_one_step_and_never_accepts_host_owned_layers() {
+        let background=Asset{id:uuid::Uuid::new_v4().to_string(),name:"test.png".into(),kind:crate::AssetKind::Image,path:"test.png".into(),width:Some(640),height:Some(480),origin_x:None,origin_y:None,scale_factor:None,capture_coordinates:None};
+        let mut region = Region::default();
+        let mut forged = pen();
+        forged.kind = DrawingKind::Rich;
+        assert!(apply(&mut region, &background, Mutation::ManualBatch(vec![pen(), forged])).is_err());
+        assert!(region.drawings.is_empty());
+        let pasted = vec![pen(), pen()];
+        apply(&mut region, &background, Mutation::ManualBatch(pasted.clone())).unwrap();
+        assert_eq!(region.drawings, pasted);
+        apply(&mut region, &background, Mutation::Undo).unwrap();
+        assert!(region.drawings.is_empty());
+        apply(&mut region, &background, Mutation::Redo).unwrap();
+        assert_eq!(region.drawings, pasted);
     }
 
     #[test]

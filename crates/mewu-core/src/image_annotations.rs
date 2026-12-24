@@ -17,6 +17,7 @@ pub struct ImageAnnotationDocument {
 pub enum ImageAnnotationEdit {
     AddDrawing { drawing: Drawing },
     UpdateDrawing { drawing: Drawing },
+    AddDrawings { drawings: Vec<Drawing> },
     UpdateDrawings { drawings: Vec<Drawing> },
     DuplicateDrawings { drawing_ids: Vec<String>, offset: crate::DrawingPoint },
     EraseDrawingStrokes { erasures: Vec<crate::DrawingStrokeErase> },
@@ -31,6 +32,7 @@ impl ImageAnnotationEdit {
         match self {
             AddDrawing { drawing } => crate::drawing::Mutation::Add(drawing),
             UpdateDrawing { drawing } => crate::drawing::Mutation::Update(drawing),
+            AddDrawings { drawings } => crate::drawing::Mutation::ManualBatch(drawings),
             UpdateDrawings { drawings } => crate::drawing::Mutation::UpdateBatch(drawings),
             DuplicateDrawings { drawing_ids, offset } => crate::drawing::Mutation::Duplicate(drawing_ids,offset),
             EraseDrawingStrokes { erasures } => crate::drawing::Mutation::EraseStrokes(erasures),

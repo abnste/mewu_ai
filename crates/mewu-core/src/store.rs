@@ -1094,6 +1094,25 @@ impl Store {
                     crate::drawing::Mutation::RemoveBatch(drawing_ids),
                 )?;
             }
+            SceneCommand::AddDrawings {
+                scene_id,
+                region_id,
+                background_id,
+                expected_revision,
+                drawings,
+            } => {
+                if !edit_drawing(
+                    &mut next,
+                    &scene_id,
+                    &region_id,
+                    &background_id,
+                    expected_revision,
+                    crate::drawing::Mutation::ManualBatch(drawings),
+                )? {
+                    self.ensure_current_revision()?;
+                    return Ok(self.snapshot());
+                }
+            }
             SceneCommand::UpdateDrawings {
                 scene_id,
                 region_id,

@@ -2,6 +2,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js';
 import type { Asset } from '../contracts';
 import { getPointerSample } from '../pointer-bridge';
+import { t } from '../i18n';
 import { writeClipboardText } from '../clipboard-text';
 import { PointerInspector as SampleGate, PointerSampleCanceledError, pointerPreviewScheduler, pointerImagePoint, pointerInspectorSize, pointerPopupPosition, pointerSourceKey, pointerCoordinatesLabel, type PointerImageBox, type PointerSample, type PointerSampleRequest } from '../pointer-inspector';
 import './pointer-inspector.css';
@@ -21,6 +22,12 @@ export default function PointerInspector(props: Props) {
   let popup: HTMLDivElement | undefined, observer: ResizeObserver | undefined;
   let pointer: { x: number; y: number } | undefined, request: PointerSampleRequest | undefined;
   let disposed = false, version = 0, copying = false;
+  const [copied, setCopied] = createSignal<string>();
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function dismissNotice() {
+    clearTimeout(noticeTimer);
+    setCopied(undefined);
+  }
   const [sample, setSample] = createSignal<PointerSample>();
   const [anchor, setAnchor] = createSignal({ x: 0, y: 0 });
   const [size, setSize] = createSignal(pointerInspectorSize(false));
@@ -54,7 +61,15 @@ export default function PointerInspector(props: Props) {
     if (copying) return true;
     const token = version; copying = true;
     const current = () => !disposed && version === token && request?.sceneId === target.sceneId && request?.backgroundId === target.backgroundId && request?.x === target.x && request?.y === target.y && pointerSourceKey(source()) === pointerSourceKey(target.source) && props.sceneId === target.sceneId && props.background.id === target.backgroundId && allowed(point);
-    void gate.sampleExact(target).then(async value => { if (current()) await writeClipboardText(value.hex); }).catch(error => {
+    const origin = identity();
+    dismissNotice();
+    void gate.sampleExact(target).then(async value => {
+      if (!current()) return;
+      await writeClipboardText(value.hex);
+      if (disposed || origin !== identity() || !document.hasFocus()) return;
+      setCopied(value.hex);
+      noticeTimer = setTimeout(dismissNotice, 1400);
+    }).catch(error => {
       if (current() && !(error instanceof PointerSampleCanceledError)) props.onError(error instanceof Error ? error.message : String(error));
     }).finally(() => { copying = false; });
     return true;
@@ -64,7 +79,7 @@ export default function PointerInspector(props: Props) {
   const focus = (event: FocusEvent) => { if (event.target instanceof Element && event.target.closest(blockedElements)) hide(); };
   const visibility = () => { if (document.hidden) hide(); };
   const identity = createMemo(() => `${props.sceneId}:${props.background.id}:${pointerSourceKey(source())}:${props.imageBox.x}:${props.imageBox.y}:${props.imageBox.width}:${props.imageBox.height}:${props.disabled}`);
-  createEffect(on(identity, hide, { defer: true }));
+  createEffect(on(identity, () => { hide(); dismissNotice(); }, { defer: true }));
   const visible = createMemo(() => Boolean(sample()));
   createEffect(on(visible, showing => {
     if (!showing) { observer?.disconnect(); observer = undefined; return; }
@@ -79,16 +94,18 @@ export default function PointerInspector(props: Props) {
   document.documentElement.addEventListener('pointerleave', hide); document.addEventListener('focusin', focus); document.addEventListener('visibilitychange', visibility);
   props.onReady({ copy });
   onCleanup(() => {
-    disposed = true; version++; preview.dispose(); gate.dispose(); observer?.disconnect(); mutations.disconnect(); props.onReady(undefined);
+    disposed = true; clearTimeout(noticeTimer); version++; preview.dispose(); gate.dispose(); observer?.disconnect(); mutations.disconnect(); props.onReady(undefined);
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', recheck, true); window.removeEventListener('blur', hide); window.removeEventListener('resize', resize);
     document.documentElement.removeEventListener('pointerleave', hide); document.removeEventListener('focusin', focus); document.removeEventListener('visibilitychange', visibility);
   });
-  return <Show when={sample() && location()}><div ref={popup} class="pointer-inspector" style={{ left: `${location()!.left}px`, top: `${location()!.top}px` }} aria-hidden="true">
+  return <><Show when={copied()}>{hex =>
+    <div role="status" class="pointer-color-notice"><i style={{ background: hex() }} />{t('已复制')} <code>{hex()}</code></div>
+  }</Show><Show when={sample() && location()}><div ref={popup} class="pointer-inspector" style={{ left: `${location()!.left}px`, top: `${location()!.top}px` }} aria-hidden="true">
     <div class="pointer-color"><i style={{ background: sample()!.hex }} /><span>{sample()!.hex}</span></div>
     <div class="pointer-magnifier"><img src={sample()!.dataUrl} alt="" draggable={false} onError={hide} /><svg viewBox="0 0 90 90"><path class="pointer-cross-outline" d="M0 45H41.2 M48.8 45H90 M45 0V41.2 M45 48.8V90" /><path class="pointer-cross" d="M0 45H41.2 M48.8 45H90 M45 0V41.2 M45 48.8V90" /><rect class="pointer-pixel-outline" x="43.2" y="43.2" width="3.6" height="3.6" /><rect class="pointer-pixel" x="43.2" y="43.2" width="3.6" height="3.6" /></svg></div>
     <div class="pointer-coordinate-footer">
       <div class="pointer-coordinates"><svg viewBox={`0 0 ${coordinateWidth()} 16`} preserveAspectRatio="xMidYMid meet"><text x={coordinateWidth() / 2} y="12" text-anchor="middle">{coordinates()}</text></svg></div>
       <Show when={props.dimensions}><div class="pointer-dimensions"><svg viewBox={`0 0 ${dimensionWidth()} 16`} preserveAspectRatio="xMidYMid meet"><text x={dimensionWidth() / 2} y="12" text-anchor="middle">{props.dimensions}</text></svg></div></Show>
     </div>
-  </div></Show>;
+  </div></Show></>;
 }

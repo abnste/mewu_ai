@@ -8,6 +8,7 @@ import type { ObjectTrashPort } from './object-trash';
 export interface EditorBox { x:number;y:number;width:number;height:number }
 export type EditorDrawingAction = {expectedRevision:number} & (
   | {type:'add_drawing'|'update_drawing';drawing:Drawing}
+  | {type:'add_drawings';drawings:Drawing[]}
   | {type:'update_drawings';drawings:Drawing[]}
   | {type:'duplicate_drawings';drawingIds:string[];offset:DrawingPoint}
   | {type:'erase_drawing_strokes';erasures:DrawingStrokeErase[]}

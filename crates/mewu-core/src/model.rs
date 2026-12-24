@@ -1012,6 +1012,13 @@ pub enum SceneCommand {
         expected_revision: u64,
         drawing: Drawing,
     },
+    AddDrawings {
+        scene_id: String,
+        region_id: String,
+        background_id: String,
+        expected_revision: u64,
+        drawings: Vec<Drawing>,
+    },
     UpdateDrawings {
         scene_id: String,
         region_id: String,

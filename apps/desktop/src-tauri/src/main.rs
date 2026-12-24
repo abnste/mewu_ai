@@ -583,6 +583,7 @@ async fn apply_scene_command(
         SceneCommand::CloseScene { scene_id } => return close_scene_window(app, scene_id).await,
         SceneCommand::AddDrawing { .. }
         | SceneCommand::UpdateDrawing { .. }
+        | SceneCommand::AddDrawings { .. }
         | SceneCommand::UpdateDrawings { .. }
         | SceneCommand::DuplicateDrawings { .. }
         | SceneCommand::EraseDrawingStrokes { .. }
