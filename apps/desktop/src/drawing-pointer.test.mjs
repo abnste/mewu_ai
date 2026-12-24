@@ -104,6 +104,29 @@ test('consecutive extractions use one tool choice and a canceled drag never subm
   } finally { f.dispose();clock.restore(); }
 });
 
+test('released mouse move preserves only pressed raster samples once, never hover or cancelled input',async()=>{
+  const clock=frames();
+  try {
+    for (const mode of ['extract','heal']) for (const reason of ['released','no-move','cancel','touch','replaced','other-button']) {
+      const f=setup(), calls=[];
+      f.props.port.raster={apply:async(kind,points)=>{calls.push({kind,points:plain(points)});return {};}};
+      try {
+        f.tool(mode);
+        const input=(type,x,y,extra={})=>event(type,x,y,{pointerType:reason==='touch'?'touch':'mouse',...extra});
+        f.begin(input('pointerdown',10,20));
+        if(reason!=='no-move') f.window.emit(input('pointermove',60,90));
+        if(reason==='cancel') f.window.emit(input('pointercancel',60,90));
+        if(reason==='replaced') f.props.source='new';
+        f.window.emit(input('pointermove',900,950,{buttons:reason==='other-button'?2:0}));
+        f.window.emit(input('pointerup',900,950));
+        clock.paint();await tick();
+        assert.equal(f.hasGesture(),false);
+        assert.deepEqual(calls,reason==='released'?[{kind:mode,points:[{x:10,y:20},{x:60,y:90}]}]:[],mode+'/'+reason);
+      } finally { f.dispose(); }
+    }
+  } finally { clock.restore(); }
+});
+
 test('a cut is selected and draggable before the next extraction without changing tools',async()=>{
   const clock=frames(),values=[],f=ordinaryMoveFixture(values);
   f.props.port.raster={apply:async(mode,points)=>{
@@ -1500,6 +1523,21 @@ test('ordinary vector Move mouse release fallback retains source geometry select
    }finally{f.dispose();}
   }
  }finally{clock.restore();}
+});
+test('a blackboard cut keeps the pressed position if mouse release arrives out of order',async()=>{
+  const clock=frames();
+  const values=[{id:'cut',kind:'rich',rich:{kind:'extracted'},color:'#123456',strokeWidth:1,points:[{x:10,y:20},{x:50,y:60}]}];
+  const f=ordinaryMoveFixture(values),target=new module.namespace.Element();target.id='cut';
+  try {
+    f.props.blackboard=true;
+    f.begin(mouse('pointerdown',10,20,{target}));
+    f.window.emit(mouse('pointermove',35,45));
+    f.window.emit(mouse('pointermove',900,950,{buttons:0}));
+    f.window.emit(mouse('pointerup',900,950));clock.paint();await tick();
+    assert.equal(f.commands.length,1);
+    assert.equal(f.commands[0].type,'update_drawing');
+    assert.deepEqual(values[0].points,[{x:35,y:45},{x:75,y:85}]);
+  } finally {f.dispose();clock.restore();}
 });
 test('ordinary vector Move mouse release fallback excludes pen touch mixed buttons and blackboard trash-object movement',async()=>{
  const clock=frames();try{

@@ -592,7 +592,14 @@ export default function SharedDrawingEditor(props: Props) {
     };
     const moved=(next:PointerEvent)=>{
       if(next.pointerId!==pointerId)return;
-      if(!current()||next.type==='pointermove'&&!(next.buttons&1)){finish(false);return;}
+      if(!current()){finish(false);return;}
+      if(next.type==='pointermove'&&!(next.buttons&1)){
+        // Some mouse bridges send a released move before pointerup. Only use
+        // the last pressed samples; a hover alone must not start a repair.
+        finish(event.pointerType==='mouse' && event.buttons===1 && next.pointerType==='mouse'
+          && next.buttons===0 && points.length>1);
+        return;
+      }
       next.preventDefault();
       for(const sample of drawingPointerSamples(next)){
         const end=point(sample);
@@ -746,7 +753,11 @@ export default function SharedDrawingEditor(props: Props) {
       if (next.type === 'pointermove' && !(next.buttons & 1)) {
         // A remote mouse may report released buttons before pointerup. Keep
         // only already-pressed samples; this hover position is not a new point.
-        if ((!original && strokeKinds.includes(kind as DrawingKind) || original && !objectMove) && event.pointerType === 'mouse' && event.buttons === 1 && next.pointerType === 'mouse' && next.buttons === 0) { publish(); finish(true); }
+        if ((!original && strokeKinds.includes(kind as DrawingKind) || original && (!objectMove || !trashOver())) && event.pointerType === 'mouse' && event.buttons === 1 && next.pointerType === 'mouse' && next.buttons === 0) {
+          // A missing button-up may finish geometry, never an external drop.
+          collection?.cancel(); collection=undefined;
+          publish(); finish(true);
+        }
         else finish(false);
         return;
       }
